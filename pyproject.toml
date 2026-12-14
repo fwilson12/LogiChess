@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "logichess"
+version = "0.1.0"
+description = "Opening trainer: repertoire from real game data, spaced repetition drills, grounded LLM explanations."
+requires-python = ">=3.11"
+dependencies = [
+    "chess>=1.10",
+    "zstandard>=0.22",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[tool.setuptools]
+packages = ["ingest", "tree"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+# SIM905 wants long move lists spelled out as list literals, which reads worse.
+ignore = ["SIM905"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
