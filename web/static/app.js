@@ -16,17 +16,36 @@ async function api(path, body) {
 // Lichess's own sounds when `python -m web.fetch_sounds` has been run (they
 // are not committed, see that script). Otherwise synthesize: a short filtered
 // noise burst reads as a piece landing, a low tone as a miss.
-const SAMPLE_FILES = { move: "Move", capture: "Capture", error: "Error" };
+// Each kind lists files in order of preference: the hyphenated names are a
+// local set dropped into web/sounds/ by hand, the capitalized ones come from
+// web.fetch_sounds. The first file that loads wins.
+const SAMPLE_FILES = {
+  move: ["move-self", "Move"],
+  capture: ["capture", "Capture"],
+  check: ["move-check"],
+  error: ["illegal", "Error"],
+  done: ["game-end"],
+};
 const audio = { ctx: null, samples: {}, loading: null };
 
+async function loadSample(name) {
+  try {
+    const res = await fetch(`/sounds/${name}.mp3`);
+    if (!res.ok) return null;
+    return await audio.ctx.decodeAudioData(await res.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
 function loadSamples() {
-  audio.loading ??= Promise.all(Object.entries(SAMPLE_FILES).map(async ([kind, name]) => {
-    try {
-      const res = await fetch(`/sounds/${name}.mp3`);
-      if (!res.ok) return;
-      audio.samples[kind] = await audio.ctx.decodeAudioData(await res.arrayBuffer());
-    } catch {
-      // Missing or undecodable: keep the synthesized fallback for this kind.
+  audio.loading ??= Promise.all(Object.entries(SAMPLE_FILES).map(async ([kind, names]) => {
+    for (const name of names) {
+      const buf = await loadSample(name);
+      if (buf) {
+        audio.samples[kind] = buf;
+        return;
+      }
     }
   }));
 }
@@ -47,6 +66,8 @@ function sound(kind) {
     src.start();
     return;
   }
+  if (kind === "check") return sound("move");
+  if (kind === "done") return;
   const t = ctx.currentTime;
   const gain = ctx.createGain();
   gain.connect(ctx.destination);
@@ -167,6 +188,7 @@ async function loadCard() {
   const st = res.stats;
   $("#counts").textContent = `${st.due} due · ${st.new} new · ${st.total} total`;
   if (res.done) {
+    if (state.card) sound("done");
     state.card = null;
     $("#drill-empty").textContent = "All done for now. New cards unlock tomorrow.";
     $("#drill-empty").classList.remove("hidden");
@@ -179,7 +201,12 @@ async function loadCard() {
   const card = res.card;
   state.card = card;
   renderLine($("#line"), card.line);
-  setStatus(card.is_new ? "New position. Find the repertoire move." : "Your move.");
+  if (card.leak) {
+    const { wrong, reached } = card.leak;
+    setStatus(`You went wrong here in ${wrong} of ${reached} of your games.`, "leak");
+  } else {
+    setStatus(card.is_new ? "New position. Find the repertoire move." : "Your move.");
+  }
 
   const playable = {
     fen: card.fen,
@@ -193,7 +220,7 @@ async function loadCard() {
     cg.set({ fen: card.prev_fen, orientation: card.orientation, lastMove: undefined, movable: { color: undefined } });
     setTimeout(() => {
       cg.move(card.last_move[0], card.last_move[1]);
-      sound("move");
+      sound(card.line.at(-1)?.includes("+") ? "check" : "move");
       cg.set(playable);
       state.shownAt = performance.now();
     }, 250);

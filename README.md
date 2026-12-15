@@ -29,6 +29,17 @@ cd web; npm install; cd ..
 
 Then open http://localhost:8000. `web.fetch_sounds` is optional: it downloads Lichess's standard move sounds into `web/sounds/` (gitignored, since lila lists that sound set without a stated license). Without it the UI synthesizes its sounds.
 
+## Your games
+
+Put your usernames in `.env` once (`LICHESS_USERNAME=...`, `CHESSCOM_USERNAME=...`; `LICHESS_TOKEN` is optional), then:
+
+```powershell
+.venv\Scripts\python -m games fetch
+.venv\Scripts\python -m games leaks pirc --time-class rapid --apply
+```
+
+`fetch` caches games in `data/games.sqlite` and only asks for new ones on later runs (`--months` sets how far back the first run goes, default 12). `leaks` shows where your games left the repertoire, counted across games, and the opponent replies it does not cover. `--apply` pushes those positions to the front of the drill queue, where the card says how often you went wrong there.
+
 ## Tests and lint
 
 ```powershell

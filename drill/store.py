@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS cards (
   introduced  TEXT,               -- UTC ISO time of the first review, NULL while new
   fsrs        TEXT,               -- fsrs.Card JSON, NULL while new
   due         TEXT,               -- copy of the FSRS due time, for indexing
+  leak_wrong   INTEGER NOT NULL DEFAULT 0,  -- real games where the user went wrong here
+  leak_reached INTEGER NOT NULL DEFAULT 0,  -- real games that reached this position
   PRIMARY KEY (rep, key)
 );
 CREATE INDEX IF NOT EXISTS cards_due ON cards (rep, due);
@@ -64,6 +66,8 @@ class DrillCard:
     ply: int
     is_new: bool
     due: datetime | None
+    leak_wrong: int = 0
+    leak_reached: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +127,17 @@ class DrillStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(path)
         self.conn.executescript(_SCHEMA)
+        self._migrate()
         self.scheduler = scheduler or fsrs.Scheduler()
+
+    def _migrate(self) -> None:
+        cols = {row[1] for row in self.conn.execute("PRAGMA table_info(cards)")}
+        with self.conn:
+            for col in ("leak_wrong", "leak_reached"):
+                if col not in cols:
+                    self.conn.execute(
+                        f"ALTER TABLE cards ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0"
+                    )
 
     def close(self) -> None:
         self.conn.close()
@@ -201,28 +215,74 @@ class DrillStore:
         new_per_day: int = DEFAULT_NEW_PER_DAY,
         day_start: datetime | None = None,
     ) -> list[DrillCard]:
-        """Due reviews (earliest first), then today's allowance of new cards.
+        """Due reviews, then today's allowance of new cards.
 
         New cards are capped per day so reviews do not pile up later: every
         card introduced today comes back several times over the next weeks.
         The most common lines come first, since those are the positions the
         user will actually meet.
+
+        Positions the user got wrong in real games jump the line: due ones
+        first (most misses first), and new ones regardless of the daily cap,
+        since a leak that keeps costing games is not something to ration.
         """
         now = now or datetime.now(UTC)
         if day_start is None:
             local = now.astimezone()
             day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
         due_rows = self.conn.execute(
-            "SELECT * FROM cards WHERE rep = ? AND due IS NOT NULL AND due <= ? ORDER BY due",
+            "SELECT * FROM cards WHERE rep = ? AND due IS NOT NULL AND due <= ? "
+            "ORDER BY leak_wrong DESC, due",
             (rep, _iso(now)),
         ).fetchall()
         allowance = max(0, new_per_day - self.introduced_on(rep, day_start))
+        leak_rows = self.conn.execute(
+            "SELECT * FROM cards WHERE rep = ? AND introduced IS NULL AND leak_wrong > 0 "
+            "ORDER BY leak_wrong DESC, weight DESC",
+            (rep,),
+        ).fetchall()
         new_rows = self.conn.execute(
-            "SELECT * FROM cards WHERE rep = ? AND introduced IS NULL "
+            "SELECT * FROM cards WHERE rep = ? AND introduced IS NULL AND leak_wrong = 0 "
             "ORDER BY weight DESC, ply ASC LIMIT ?",
             (rep, allowance),
         ).fetchall()
-        return [self._card(r) for r in due_rows + new_rows]
+        return [self._card(r) for r in due_rows + leak_rows + new_rows]
+
+    def flag_leaks(
+        self, rep: str, counts: dict[int, tuple[int, int]], now: datetime | None = None
+    ) -> int:
+        """Record leak counts from real games: `counts` maps a position key to
+        (wrong, reached). Replaces earlier counts for this repertoire. A card
+        already in review whose miss count went up is made due now, since a
+        miss over the board is stronger evidence than the schedule's guess.
+        Returns how many cards were pulled forward."""
+        now = now or datetime.now(UTC)
+        before = {
+            key: wrong
+            for key, wrong in self.conn.execute(
+                "SELECT key, leak_wrong FROM cards WHERE rep = ?", (rep,)
+            )
+        }
+        pulled = 0
+        with self.conn:
+            self.conn.execute(
+                "UPDATE cards SET leak_wrong = 0, leak_reached = 0 WHERE rep = ?", (rep,)
+            )
+            for key, (wrong, reached) in counts.items():
+                if key not in before:
+                    continue
+                self.conn.execute(
+                    "UPDATE cards SET leak_wrong = ?, leak_reached = ? WHERE rep = ? AND key = ?",
+                    (wrong, reached, rep, key),
+                )
+                if wrong > before[key]:
+                    cur = self.conn.execute(
+                        "UPDATE cards SET due = ? WHERE rep = ? AND key = ? "
+                        "AND introduced IS NOT NULL AND due > ?",
+                        (_iso(now), rep, key, _iso(now)),
+                    )
+                    pulled += cur.rowcount
+        return pulled
 
     def get(self, rep: str, key: int) -> DrillCard | None:
         row = self.conn.execute(
@@ -231,7 +291,7 @@ class DrillStore:
         return self._card(row) if row else None
 
     def _card(self, row: tuple) -> DrillCard:
-        rep, key, fen, uci, san, line, weight, ply, introduced, _fsrs, due = row
+        rep, key, fen, uci, san, line, weight, ply, introduced, _fsrs, due, wrong, reached = row
         return DrillCard(
             rep=rep,
             key=key,
@@ -243,6 +303,8 @@ class DrillStore:
             ply=ply,
             is_new=introduced is None,
             due=_parse(due),
+            leak_wrong=wrong,
+            leak_reached=reached,
         )
 
     # -- reviewing -------------------------------------------------------

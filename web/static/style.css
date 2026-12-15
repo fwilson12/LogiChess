@@ -92,6 +92,7 @@ button[type="submit"], #continue { background: var(--accent); border-color: var(
 .status { min-height: 1.6em; font-size: 16px; }
 .status.good { color: var(--good); }
 .status.bad { color: var(--bad); }
+.status.leak { color: #d59020; }
 
 .actions { display: flex; gap: 8px; }
 

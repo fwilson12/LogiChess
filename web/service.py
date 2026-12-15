@@ -99,6 +99,9 @@ def card_payload(card: DrillCard, store: DrillStore, new_per_day: int) -> dict:
         "is_new": card.is_new,
         "weight": card.weight,
         "new_per_day": new_per_day,
+        "leak": {"wrong": card.leak_wrong, "reached": card.leak_reached}
+        if card.leak_wrong
+        else None,
     }
 
 
