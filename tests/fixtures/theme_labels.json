@@ -1,0 +1,218 @@
+[
+  {
+    "name": "KID Mar del Plata, White to face ...f4 and ...g5",
+    "moves": "d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7 Ne1 Nd7 Nd3 f5 Bd2 Nf6 f3 f4 g4 g5",
+    "yes": [
+      "pawn_storm_against",
+      "closed_center"
+    ],
+    "no": [
+      "pawn_storm_for",
+      "endgame",
+      "open_center",
+      "king_center_us",
+      "king_center_them"
+    ]
+  },
+  {
+    "name": "KID Mar del Plata after ...g4 lands: Black's storm, White to move",
+    "moves": "d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7 Ne1 Nd7 Nd3 f5 Bd2 Nf6 f3 f4 c5 g5 Rc1 Ng6 cxd6 cxd6 Nb5 Rf7 Qc2 Ne8 a4 h5 Nf2 Bf8 h3 Rg7 Qb3 Bd7",
+    "yes": [
+      "pawn_storm_against",
+      "closed_center"
+    ],
+    "no": [
+      "pawn_storm_for",
+      "endgame"
+    ]
+  },
+  {
+    "name": "Dragon, Yugoslav: h5 hits g6, Black to move",
+    "moves": "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6 Bc4 Bd7 O-O-O Rc8 Bb3 Ne5 h4 Nc4 Bxc4 Rxc4 h5",
+    "yes": [
+      "pawn_storm_against",
+      "opposite_castling"
+    ],
+    "no": [
+      "pawn_storm_for",
+      "closed_center",
+      "endgame"
+    ]
+  },
+  {
+    "name": "Dragon, Yugoslav: same, seen from White (Black's ...b5 not yet played)",
+    "moves": "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6 Bc4 Bd7 O-O-O Rc8 Bb3 Ne5 h4 Nc4 Bxc4 Rxc4 h5 Nxh5",
+    "yes": [
+      "opposite_castling"
+    ],
+    "no": [
+      "pawn_storm_against",
+      "closed_center",
+      "endgame"
+    ]
+  },
+  {
+    "name": "Quiet fianchetto with h3: no storm",
+    "moves": "e4 g6 d4 Bg7 Nf3 d6 Be2 Nf6 O-O O-O h3 c6 c3 Nbd7",
+    "yes": [],
+    "no": [
+      "pawn_storm_against",
+      "pawn_storm_for",
+      "open_file_king",
+      "endgame",
+      "king_center_us",
+      "king_center_them"
+    ]
+  },
+  {
+    "name": "Pawn endgame: advanced g/h pawns are no storm",
+    "fen": "6k1/5p1p/6p1/6P1/7P/8/5PK1/8 b - - 0 40",
+    "yes": [
+      "endgame"
+    ],
+    "no": [
+      "pawn_storm_against",
+      "pawn_storm_for",
+      "open_file_king",
+      "rook_endgame"
+    ]
+  },
+  {
+    "name": "Rook endgame with a missing h-pawn: no open-file-by-king",
+    "fen": "6k1/5pp1/8/8/8/8/r4PP1/1R4K1 w - - 0 35",
+    "yes": [
+      "endgame",
+      "rook_endgame"
+    ],
+    "no": [
+      "open_file_king",
+      "pawn_storm_against"
+    ]
+  },
+  {
+    "name": "Fianchetto structure (g3): no open file by the king",
+    "fen": "r4rk1/pp3ppp/2n1b3/q7/8/2N1B1P1/PP2PP1P/R2Q1RK1 w - - 0 15",
+    "yes": [],
+    "no": [
+      "open_file_king",
+      "endgame"
+    ]
+  },
+  {
+    "name": "White king exposed: no g- or h-pawn, Black queen and rook",
+    "fen": "r4rk1/pp3ppp/2n1b3/q7/8/2N1B3/PP2PP2/R2Q1RK1 w - - 0 18",
+    "yes": [
+      "open_file_king"
+    ],
+    "no": [
+      "endgame"
+    ]
+  },
+  {
+    "name": "Classic isolani for White",
+    "fen": "r1bq1rk1/pp2bppp/2n1pn2/8/3P4/2NB1N2/PP3PPP/R1BQ1RK1 w - - 0 10",
+    "yes": [
+      "iqp_us"
+    ],
+    "no": [
+      "iqp_them",
+      "closed_center",
+      "endgame"
+    ]
+  },
+  {
+    "name": "Open Sicilian: White's queenside majority",
+    "moves": "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be2 e5 Nb3 Be7 O-O O-O",
+    "yes": [
+      "queenside_majority"
+    ],
+    "no": [
+      "closed_center",
+      "pawn_storm_against",
+      "endgame"
+    ]
+  },
+  {
+    "name": "Symmetrical pawns: no majority",
+    "moves": "e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3",
+    "yes": [],
+    "no": [
+      "queenside_majority",
+      "closed_center",
+      "open_center",
+      "pawn_storm_against",
+      "pawn_storm_for"
+    ]
+  },
+  {
+    "name": "Carlsbad: White's minority attack under way, Black to move",
+    "moves": "d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 c6 e3 Be7 Bd3 O-O Qc2 Nbd7 Nge2 Re8 O-O Nf8 Rab1 Ng6 b4 a6 a4",
+    "yes": [
+      "minority_attack"
+    ],
+    "no": [
+      "queenside_majority",
+      "closed_center",
+      "pawn_storm_against",
+      "endgame"
+    ]
+  },
+  {
+    "name": "French Advance: closed centre",
+    "moves": "e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6 a3 c4 Nbd2 Na5 Be2 Bd7 O-O Ne7",
+    "yes": [
+      "closed_center"
+    ],
+    "no": [
+      "open_center",
+      "pawn_storm_against",
+      "pawn_storm_for",
+      "endgame"
+    ]
+  },
+  {
+    "name": "Benoni-like: d5 against d6 but the e-file is clear of pawns",
+    "fen": "r1bq1rk1/pp1n1pbp/3p1np1/2pP4/8/2N2N2/PP2BPPP/R1BQ1RK1 w - - 0 11",
+    "yes": [],
+    "no": [
+      "closed_center",
+      "open_center"
+    ]
+  },
+  {
+    "name": "Black king stuck on e8 on an open e-file, White to move",
+    "fen": "r1b1k2r/pppp1ppp/2n2n2/2b5/2B5/2N5/PPP2PPP/R1BQ1RK1 w - - 0 12",
+    "yes": [
+      "king_center_them"
+    ],
+    "no": [
+      "king_center_us",
+      "endgame"
+    ]
+  },
+  {
+    "name": "Advanced passed pawn for White",
+    "fen": "2r3k1/5ppp/1P6/8/8/6P1/5P1P/2R3K1 w - - 0 30",
+    "yes": [
+      "passed_pawn_us",
+      "rook_endgame",
+      "endgame"
+    ],
+    "no": [
+      "passed_pawn_them"
+    ]
+  },
+  {
+    "name": "Start position",
+    "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "yes": [],
+    "no": [
+      "closed_center",
+      "open_center",
+      "endgame",
+      "king_center_us",
+      "king_center_them",
+      "queenside_majority"
+    ]
+  }
+]

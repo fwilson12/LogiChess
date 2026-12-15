@@ -36,7 +36,7 @@ from ingest.db import position_key
 from ingest.filters import RESULTS, san_tokens
 from ingest.pgn_stream import iter_games, open_stream, skip_bytes
 from sessions import openings
-from themes.features import ENGINE_TAGS, to_mask
+from themes.features import DETECTOR_VERSION, ENGINE_TAGS, to_mask
 from themes.features import tags as board_tags
 
 DEFAULT_DB = Path("data") / "themes.sqlite"
@@ -72,6 +72,10 @@ CREATE TABLE IF NOT EXISTS positions (
   PRIMARY KEY (game, ply)
 );
 CREATE INDEX IF NOT EXISTS positions_turn ON positions (turn, tags);
+CREATE TABLE IF NOT EXISTS meta (
+  name  TEXT PRIMARY KEY,
+  value TEXT NOT NULL                 -- detector_version: tags were computed with it
+);
 CREATE TABLE IF NOT EXISTS progress (
   source TEXT PRIMARY KEY,            -- dump file name
   offset INTEGER NOT NULL,
@@ -131,6 +135,9 @@ class ThemeIndex:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(path)
         self.conn.executescript(_SCHEMA)
+        # A new, empty index is current by definition.
+        if self.version() is None and not self.conn.execute("SELECT 1 FROM games").fetchone():
+            self.set_version(DETECTOR_VERSION)
 
     def close(self) -> None:
         self.conn.close()
@@ -196,6 +203,47 @@ class ThemeIndex:
                 "SET offset = excluded.offset, games = excluded.games",
                 (source, offset, games),
             )
+
+    def version(self) -> int | None:
+        """Detector version the stored tags come from. None: before versions
+        were recorded (version 1)."""
+        row = self.conn.execute("SELECT value FROM meta WHERE name = 'detector_version'").fetchone()
+        return int(row[0]) if row else None
+
+    def set_version(self, version: int) -> None:
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO meta VALUES ('detector_version', ?) ON CONFLICT DO UPDATE "
+                "SET value = excluded.value",
+                (str(version),),
+            )
+
+    def outdated(self) -> bool:
+        return (self.version() or 1) < DETECTOR_VERSION
+
+    def retag(self, progress: Callable[[int, int], None] | None = None) -> int:
+        """Recompute every game's positions with the current detectors, from
+        the moves stored with each game. Returns how many games were redone."""
+        total = self.conn.execute("SELECT COUNT(*) FROM games").fetchone()[0]
+        rows = self.conn.execute("SELECT id, moves FROM games ORDER BY id").fetchall()
+        done = 0
+        for start in range(0, len(rows), BATCH):
+            with self.conn:
+                for gid, moves in rows[start : start + BATCH]:
+                    passed, kept = walk([chess.Move.from_uci(u) for u in moves.split()])
+                    self.conn.execute("DELETE FROM positions WHERE game = ?", (gid,))
+                    self.conn.execute(
+                        "UPDATE games SET openings = ? WHERE id = ?", (f" {' '.join(passed)} ", gid)
+                    )
+                    self.conn.executemany(
+                        "INSERT OR IGNORE INTO positions VALUES (?, ?, ?, ?, ?, ?)",
+                        [(gid, ply, key, fen, turn, mask) for ply, key, fen, turn, mask in kept],
+                    )
+                    done += 1
+            if progress:
+                progress(done, total)
+        self.set_version(DETECTOR_VERSION)
+        return done
 
     def counts(self) -> dict[str, int]:
         return dict(self.conn.execute("SELECT source, COUNT(*) FROM games GROUP BY source"))

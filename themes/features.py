@@ -33,8 +33,9 @@ THEMES: tuple[Theme, ...] = (
     Theme(
         "pawn_storm_against",
         "Pawn storm against your king",
-        "your king is castled and two enemy pawns on that wing have moved two squares, one "
-        "of them into your half (or one has reached your 3rd rank)",
+        "your king is castled, the opponent still has a queen, and their pawns on that wing "
+        "are coming: two pushed two squares with one in your half, one on your 3rd rank, or "
+        "one already hitting the pawns in front of your king",
         (
             "pawn storm",
             "pawn attack",
@@ -50,8 +51,9 @@ THEMES: tuple[Theme, ...] = (
     Theme(
         "pawn_storm_for",
         "Your pawn storm",
-        "the enemy king is castled and two of your pawns on that wing have moved two "
-        "squares, one of them into their half (or one has reached their 3rd rank)",
+        "the enemy king is castled, you still have a queen, and your pawns on that wing are "
+        "coming: two pushed two squares with one in their half, one on their 3rd rank, or "
+        "one already hitting the pawns in front of their king",
         ("pawn storm", "pawn attack", "attack their king", "attacking the king", "storm"),
     ),
     Theme(
@@ -63,7 +65,8 @@ THEMES: tuple[Theme, ...] = (
     Theme(
         "closed_center",
         "Closed centre",
-        "a pawn on the d or e file is blocked head on by an enemy pawn",
+        "two pawn pairs on the c to f files are locked head on, at least one of them on the "
+        "d or e file",
         (
             "closed center",
             "closed centre",
@@ -101,13 +104,15 @@ THEMES: tuple[Theme, ...] = (
     Theme(
         "queenside_majority",
         "Queenside majority",
-        "you have more pawns on the a to c files than the opponent",
+        "you have more pawns on the a to c files and the opponent has more in the centre and "
+        "on the kingside, and no minority attack is hitting yours",
         ("queenside majority", "pawn majority", "majority"),
     ),
     Theme(
         "open_file_king",
         "Open file by your king",
-        "your castled king has a file next to it (or its own) with none of your pawns",
+        "your castled king has a file next to it (or its own) with none of your pawns, and "
+        "the opponent has a queen or rook to use it (not in an endgame)",
         ("open file", "open h file", "open g file", "exposed king", "weak king"),
     ),
     Theme(
@@ -134,7 +139,51 @@ THEMES: tuple[Theme, ...] = (
         "engine check: the best move is 1.5 pawns better than the second best",
         ("tactic", "tactics", "tactical", "combination", "combinations", "puzzle", "puzzles"),
     ),
+    # Added in detector version 2. Append only (bitmask positions are stored).
+    Theme(
+        "minority_attack",
+        "Minority attack",
+        "a side with two queenside pawns and no c-pawn has pushed its b-pawn against three "
+        "pawns including a c-pawn (the Carlsbad plan)",
+        ("minority attack", "carlsbad", "carlsbad structure"),
+    ),
+    Theme(
+        "passed_pawn_us",
+        "Your passed pawn",
+        "you have a passed pawn on your 5th rank or beyond",
+        ("passed pawn", "passed pawns", "passer", "passers"),
+    ),
+    Theme(
+        "passed_pawn_them",
+        "Against a passed pawn",
+        "the opponent has a passed pawn on their 5th rank or beyond",
+        ("passed pawn", "passed pawns", "passer", "passers", "stop a passed pawn"),
+    ),
+    Theme(
+        "king_center_us",
+        "Your king in the centre",
+        "past move 10 with queens on, your king is still on the d or e file and either cannot "
+        "castle or has no pawn of its own in front of it",
+        ("king in the center", "king in the centre", "uncastled king", "stuck king"),
+    ),
+    Theme(
+        "king_center_them",
+        "Their king in the centre",
+        "past move 10 with queens on, the opponent's king is still on the d or e file and "
+        "either cannot castle or has no pawn of its own in front of it",
+        (
+            "king in the center",
+            "king in the centre",
+            "uncastled king",
+            "attack the king in the center",
+            "attack the king in the centre",
+        ),
+    ),
 )
+
+# Bumped whenever a detector changes, so stored tags can be recomputed
+# (python -m themes retag).
+DETECTOR_VERSION = 2
 
 BY_ID: dict[str, Theme] = {t.id: t for t in THEMES}
 BIT: dict[str, int] = {t.id: 1 << i for i, t in enumerate(THEMES)}
@@ -180,24 +229,54 @@ def _rel_rank(sq: int, color: chess.Color) -> int:
     return r if color == chess.WHITE else 7 - r
 
 
-def storming(board: chess.Board, attacker: chess.Color) -> bool:
-    """attacker's pawns are advancing on the wing the other king lives on."""
+def _shield(board: chess.Board, defender: chess.Color) -> chess.SquareSet:
+    """The defender's pawns on the king's file and the files beside it."""
+    king = board.king(defender)
+    if king is None:
+        return chess.SquareSet()
+    kf = chess.square_file(king)
+    return chess.SquareSet(
+        sq for sq in board.pieces(chess.PAWN, defender) if abs(chess.square_file(sq) - kf) <= 1
+    )
+
+
+def storm_pawns(board: chess.Board, attacker: chess.Color) -> list[int]:
+    """attacker's pawns on the wing of the other king, pushed two squares or more."""
     wing = king_wing(board, not attacker)
     if wing is None:
-        return False
+        return []
     files = _KINGSIDE if wing == "king" else _QUEENSIDE
-    ranks = [
-        _rel_rank(sq, attacker)
+    return [
+        sq
         for sq in board.pieces(chess.PAWN, attacker)
-        if chess.square_file(sq) in files
+        if chess.square_file(sq) in files and _rel_rank(sq, attacker) >= 3
     ]
+
+
+def storming(board: chess.Board, attacker: chess.Color) -> bool:
+    """attacker's pawns are advancing on the wing the other king lives on.
+
+    Version 2 rules, from the labelled set in tests/fixtures/theme_labels.json:
+    - only with the attacker's queen on the board: pawns marching up the board
+      in an endgame are a race, not an attack (v1 tagged pawn endgames);
+    - a single pawn already hitting the king's pawn cover (h5 against g6)
+      counts, since that lever is the storm (v1 missed the Yugoslav Dragon).
+    """
+    if not board.pieces(chess.QUEEN, attacker):
+        return False
+    pawns = storm_pawns(board, attacker)
+    if not pawns:
+        return False
+    ranks = [_rel_rank(sq, attacker) for sq in pawns]
     # Two pawns pushed at least two squares, one of them into the defender's
     # half (f4 and g5 against a king on g1), or one pawn on the defender's
     # 3rd rank. A fianchetto or a single ...f5 is not a storm.
-    advanced = sum(1 for r in ranks if r >= 3)
+    advanced = len(ranks)
     crossed = any(r >= 4 for r in ranks)
     deep = any(r >= 5 for r in ranks)
-    return (advanced >= 2 and crossed) or deep
+    shield = _shield(board, not attacker)
+    lever = any(board.attacks(sq) & shield for sq in pawns if _rel_rank(sq, attacker) >= 4)
+    return (advanced >= 2 and crossed) or deep or lever
 
 
 def _files(board: chess.Board, color: chess.Color) -> list[int]:
@@ -226,10 +305,68 @@ def _material(board: chess.Board, color: chess.Color) -> int:
     return sum(len(board.pieces(p, color)) * v for p, v in _VALUES.items())
 
 
+def _blocked_pairs(board: chess.Board) -> list[int]:
+    """Files (c to f) where a white pawn is blocked head on by a black pawn."""
+    black = board.pieces(chess.PAWN, chess.BLACK)
+    return [
+        chess.square_file(sq)
+        for sq in board.pieces(chess.PAWN, chess.WHITE)
+        if 2 <= chess.square_file(sq) <= 5 and sq + 8 < 64 and (sq + 8) in black
+    ]
+
+
+def _minority(board: chess.Board, attacker: chess.Color) -> bool:
+    mine = [sq for sq in board.pieces(chess.PAWN, attacker) if chess.square_file(sq) <= 2]
+    theirs = [sq for sq in board.pieces(chess.PAWN, not attacker) if chess.square_file(sq) <= 2]
+    if len(mine) != 2 or len(theirs) != 3:
+        return False
+    if any(chess.square_file(sq) == 2 for sq in mine):
+        return False
+    if not any(chess.square_file(sq) == 2 for sq in theirs):
+        return False
+    return any(chess.square_file(sq) == 1 and _rel_rank(sq, attacker) >= 3 for sq in mine)
+
+
+def passed_pawns(board: chess.Board, color: chess.Color, min_rank: int = 4) -> list[int]:
+    """color's passed pawns on its 5th rank (relative rank index 4) or beyond."""
+    enemy = board.pieces(chess.PAWN, not color)
+    out = []
+    for sq in board.pieces(chess.PAWN, color):
+        r = _rel_rank(sq, color)
+        if r < min_rank:
+            continue
+        f = chess.square_file(sq)
+        ahead = [e for e in enemy if abs(chess.square_file(e) - f) <= 1 and _rel_rank(e, color) > r]
+        if not ahead:
+            out.append(sq)
+    return out
+
+
+def king_in_center(board: chess.Board, color: chess.Color) -> bool:
+    if board.fullmove_number <= 10 or not board.pieces(chess.QUEEN, not color):
+        return False
+    king = board.king(color)
+    if king is None or _rel_rank(king, color) > 1 or chess.square_file(king) not in (3, 4):
+        return False
+    can_castle = board.has_castling_rights(color)
+    kf = chess.square_file(king)
+    covered = any(
+        chess.square_file(sq) == kf and _rel_rank(sq, color) > _rel_rank(king, color)
+        for sq in board.pieces(chess.PAWN, color)
+    )
+    return not can_castle or not covered
+
+
+def is_endgame(board: chess.Board) -> bool:
+    queens = board.pieces(chess.QUEEN, chess.WHITE) | board.pieces(chess.QUEEN, chess.BLACK)
+    return not queens or max(_material(board, chess.WHITE), _material(board, chess.BLACK)) <= 8
+
+
 def tags(board: chess.Board) -> set[str]:
     """Theme tags for the side to move. Engine-only tags are never set here."""
     us, them = board.turn, not board.turn
     out: set[str] = set()
+    endgame = is_endgame(board)
 
     if storming(board, them):
         out.add("pawn_storm_against")
@@ -241,10 +378,9 @@ def tags(board: chess.Board) -> set[str]:
 
     white_pawns = board.pieces(chess.PAWN, chess.WHITE)
     black_pawns = board.pieces(chess.PAWN, chess.BLACK)
-    for sq in white_pawns:
-        if chess.square_file(sq) in (3, 4) and sq + 8 < 64 and (sq + 8) in black_pawns:
-            out.add("closed_center")
-            break
+    blocked = _blocked_pairs(board)
+    if len(blocked) >= 2 and any(f in (3, 4) for f in blocked):
+        out.add("closed_center")
     if not any(chess.square_file(sq) in (3, 4) for sq in white_pawns | black_pawns):
         out.add("open_center")
     if _isolated_d(board, us):
@@ -253,20 +389,36 @@ def tags(board: chess.Board) -> set[str]:
         out.add("iqp_them")
     if _hanging(board, us) or _hanging(board, them):
         out.add("hanging_pawns")
-    qs_us = sum(1 for f in _files(board, us) if f <= 2)
-    qs_them = sum(1 for f in _files(board, them) if f <= 2)
-    if qs_us > qs_them:
+    minority = _minority(board, us) or _minority(board, them)
+    if minority:
+        out.add("minority_attack")
+    files_us, files_them = _files(board, us), _files(board, them)
+    qs_us = sum(1 for f in files_us if f <= 2)
+    qs_them = sum(1 for f in files_them if f <= 2)
+    rest_us, rest_them = len(files_us) - qs_us, len(files_them) - qs_them
+    # A majority only means something against the opponent's majority
+    # elsewhere (the Open Sicilian trade-off); being simply a pawn up, or
+    # the target of a minority attack, is something else.
+    if qs_us > qs_them and qs_us >= 2 and rest_them > rest_us and not minority:
         out.add("queenside_majority")
-    if wu:
+    heavy = board.pieces(chess.QUEEN, them) | board.pieces(chess.ROOK, them)
+    if wu and heavy and not endgame:
         kf = chess.square_file(board.king(us))  # type: ignore[arg-type]
-        own = set(_files(board, us))
+        own = set(files_us)
         if any(f not in own for f in range(max(0, kf - 1), min(7, kf + 1) + 1)):
             out.add("open_file_king")
     if len(board.pieces(chess.BISHOP, us)) >= 2 and len(board.pieces(chess.BISHOP, them)) < 2:
         out.add("bishop_pair")
+    if passed_pawns(board, us):
+        out.add("passed_pawn_us")
+    if passed_pawns(board, them):
+        out.add("passed_pawn_them")
+    if king_in_center(board, us):
+        out.add("king_center_us")
+    if king_in_center(board, them):
+        out.add("king_center_them")
 
-    queens = board.pieces(chess.QUEEN, chess.WHITE) | board.pieces(chess.QUEEN, chess.BLACK)
-    if not queens or max(_material(board, chess.WHITE), _material(board, chess.BLACK)) <= 8:
+    if endgame:
         out.add("endgame")
     minors_queens = sum(
         len(board.pieces(p, c))
@@ -286,13 +438,7 @@ def describe(board: chess.Board, tag: str) -> str:
     side = {chess.WHITE: "White", chess.BLACK: "Black"}
     if tag in ("pawn_storm_against", "pawn_storm_for"):
         attacker = them if tag == "pawn_storm_against" else us
-        wing = king_wing(board, not attacker)
-        files = _KINGSIDE if wing == "king" else _QUEENSIDE
-        pawns = sorted(
-            chess.square_name(sq)
-            for sq in board.pieces(chess.PAWN, attacker)
-            if chess.square_file(sq) in files and _rel_rank(sq, attacker) >= 3
-        )
+        pawns = sorted(chess.square_name(sq) for sq in storm_pawns(board, attacker))
         king = board.king(not attacker)
         where = chess.square_name(king) if king is not None else "?"
         return (
@@ -306,4 +452,16 @@ def describe(board: chess.Board, tag: str) -> str:
             chess.FILE_NAMES[f] for f in range(max(0, kf - 1), min(7, kf + 1) + 1) if f not in own
         ]
         return f"{side[us]} has no pawn on the {', '.join(open_files)} file(s) by its king."
+    if tag in ("passed_pawn_us", "passed_pawn_them"):
+        color = us if tag == "passed_pawn_us" else them
+        names = ", ".join(chess.square_name(sq) for sq in passed_pawns(board, color))
+        return f"{side[color]} has a passed pawn on {names}."
+    if tag in ("king_center_us", "king_center_them"):
+        color = us if tag == "king_center_us" else them
+        king = board.king(color)
+        where = chess.square_name(king) if king is not None else "?"
+        return f"The {side[color]} king is still on {where} with queens on the board."
+    if tag == "minority_attack":
+        who = us if _minority(board, us) else them
+        return f"{side[who]} is pushing two queenside pawns against three (a minority attack)."
     return BY_ID[tag].rule[0].upper() + BY_ID[tag].rule[1:] + "."

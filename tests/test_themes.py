@@ -73,3 +73,11 @@ def test_iqp_and_open_center() -> None:
 def test_rook_endgame() -> None:
     b = chess.Board("4k3/pp3ppp/8/8/8/8/PP3PPP/R3K3 w - - 0 1")
     assert {"rook_endgame", "endgame"} <= tags(b)
+
+
+def test_labelled_positions_all_hold() -> None:
+    from themes.check import check, load, report
+
+    result = check(load())
+    assert result.cases >= 15
+    assert result.ok, report(result)

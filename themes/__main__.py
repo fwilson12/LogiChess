@@ -56,12 +56,53 @@ def cmd_search(args: argparse.Namespace) -> int:
 
 def cmd_stats(args: argparse.Namespace) -> int:
     with ThemeIndex(args.db) as index:
-        print(index.counts())
+        print(index.counts(), f"detector version {index.version() or 1}")
         tally: Counter[str] = Counter()
         for (mask,) in index.conn.execute("SELECT tags FROM positions"):
             tally.update(from_mask(mask))
     for tag, n in tally.most_common():
         print(f"  {tag:22} {n:,}")
+    return 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    from themes.check import check, load, report
+
+    result = check(load())
+    print(report(result))
+    return 0 if result.ok else 1
+
+
+def cmd_retag(args: argparse.Namespace) -> int:
+    with ThemeIndex(args.db) as index:
+
+        def progress(done: int, total: int) -> None:
+            print(f"  {done:,} of {total:,} games", flush=True)
+
+        n = index.retag(progress)
+    print(f"retagged {n:,} games")
+    return 0
+
+
+def cmd_sample(args: argparse.Namespace) -> int:
+    """Random positions with a tag, with a lichess analysis link for each,
+    to check by eye whether the detector means what it says."""
+    from themes.features import BIT
+
+    if args.tag not in BIT:
+        print(f"unknown tag {args.tag}", file=sys.stderr)
+        return 2
+    with ThemeIndex(args.db) as index:
+        if index.outdated():
+            print("note: tags are from an older detector; run python -m themes retag")
+        rows = index.conn.execute(
+            "SELECT p.fen, g.url, p.tags FROM positions p JOIN games g ON g.id = p.game "
+            "WHERE (p.tags & ?) != 0 ORDER BY RANDOM() LIMIT ?",
+            (BIT[args.tag], args.n),
+        ).fetchall()
+    for fen, url, mask in rows:
+        print(f"https://lichess.org/analysis/{fen.replace(' ', '_')}")
+        print(f"    {','.join(from_mask(mask))}  {url or ''}")
     return 0
 
 
@@ -92,6 +133,15 @@ def main(argv: list[str] | None = None) -> int:
 
     st = sub.add_parser("stats", help="positions per tag")
     st.set_defaults(func=cmd_stats)
+
+    sub.add_parser("check", help="score detectors on labelled positions").set_defaults(
+        func=cmd_check
+    )
+    sub.add_parser("retag", help="recompute stored tags").set_defaults(func=cmd_retag)
+    sm = sub.add_parser("sample", help="random positions with a tag")
+    sm.add_argument("tag")
+    sm.add_argument("--n", type=int, default=10)
+    sm.set_defaults(func=cmd_sample)
 
     args = p.parse_args(argv)
     return args.func(args)
