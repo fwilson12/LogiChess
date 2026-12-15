@@ -7,11 +7,13 @@ import sys
 from pathlib import Path
 
 import uvicorn
+from dotenv import load_dotenv
 
 from coach.store import DEFAULT_DB as NOTES_DB
 from drill.models import DEFAULT_DB as MODELS_DB
 from drill.models import make_fetcher
 from drill.store import DEFAULT_DB as DRILL_DB
+from games.store import DEFAULT_DB as GAMES_DB
 from web.server import CHESSGROUND, create_app
 from web.service import Service
 
@@ -44,6 +46,14 @@ def main(argv: list[str] | None = None) -> None:
         with PositionDB(db_path) as db:
             return open_predictor(band_rating(db.meta(), db_path))
 
+    def provider_factory():
+        # The coach backend from .env (claude_cli by default). Only used when
+        # the user asks: Explain in the explorer, or reading a typed request.
+        from coach.providers import get_provider
+
+        return get_provider()
+
+    load_dotenv()
     service = Service(
         db_path=args.db or newest_db(),
         rep_dir=Path("data") / "repertoires",
@@ -53,6 +63,8 @@ def main(argv: list[str] | None = None) -> None:
         predictor_factory=predictor_factory,
         models_path=MODELS_DB,
         fetcher_factory=make_fetcher,
+        games_path=GAMES_DB,
+        provider_factory=provider_factory,
     )
     print(f"LogiChess on http://localhost:{args.port}  (db: {service.db_path})")
     uvicorn.run(create_app(service), host="127.0.0.1", port=args.port, log_level="warning")

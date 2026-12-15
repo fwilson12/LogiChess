@@ -48,6 +48,26 @@ Put your usernames in `.env` once (`LICHESS_USERNAME=...`, `CHESSCOM_USERNAME=..
 
 Writes a short explanation for each branch point of the repertoire into `data/coach.sqlite`, using your signed-in `claude` CLI (`COACH_PROVIDER=claude_cli`, the default; set `COACH_MODEL=sonnet` to spend less of your plan). Every move a note mentions is checked against the given lines and legal moves; a note that names anything else is regenerated once, then dropped. Reruns skip notes whose prompt has not changed. The drill shows a note after you answer that position. `--dry-run` prints the first prompt without calling the model.
 
+## Sessions
+
+The UI opens on your sessions. A session is one thing you are studying, with its own drill deck, notes and progress. Start one by typing what you want ("Pirc vs e4", "help me practice responding to kingside pawn attacks in the King's Indian as Black") or by playing the first moves under Explore.
+
+- **Opening sessions** build a repertoire from the database and engine, as before. In the session's Explore tab, "Prefer this line" keeps a line you like whatever the statistics say; rebuild from the Lines tab to apply it.
+- **Theme sessions** drill real positions that show a theme (pawn storm against your king, IQP, opposite castling, rook endgames, ...), found in your own games first and then in database games that follow the lines you play. Stockfish picks the answer; any move within 0.3 pawns of it counts.
+- **Explore** shows database moves, Stockfish's top lines, your own record from the position, its theme tags, and an Explain button that asks the coach.
+- **Notes** are yours: the coach reads them as context when it explains, and they never change which moves are drilled.
+
+A typed request is read by keywords and, if the coach is set up, by the model, which may only choose from the opening catalog and theme list. Nothing it says becomes a move.
+
+Theme sessions search an index of tagged positions. Your games are indexed automatically; index a slice of the dump once (about 2 minutes per 10,000 games):
+
+```powershell
+.venv\Scripts\python -m themes index --mine --dump data\raw\<dump>.pgn.zst --limit 50000
+.venv\Scripts\python -m themes search pawn_storm_against --color black --opening kid
+```
+
+The design and the plan for what comes next are in [docs/sessions-design.md](docs/sessions-design.md).
+
 ## Tests and lint
 
 ```powershell

@@ -25,6 +25,19 @@ CREATE TABLE IF NOT EXISTS notes (
   created_at   TEXT    NOT NULL,
   prompt_hash  TEXT    NOT NULL
 );
+-- Notes on positions outside a repertoire's drill cards: explorer positions
+-- and theme session positions. One per position and kind ("explore",
+-- "session"), same cache rule as notes: the prompt hash decides staleness.
+CREATE TABLE IF NOT EXISTS explanations (
+  key          INTEGER NOT NULL,
+  kind         TEXT    NOT NULL,
+  text         TEXT    NOT NULL,
+  provider     TEXT    NOT NULL,
+  model        TEXT    NOT NULL,
+  created_at   TEXT    NOT NULL,
+  prompt_hash  TEXT    NOT NULL,
+  PRIMARY KEY (key, kind)
+);
 """
 
 
@@ -95,3 +108,26 @@ class NoteStore:
 
     def count(self) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+
+    # -- explanations ----------------------------------------------------
+
+    def put_explanation(
+        self, key: int, kind: str, text: str, provider: str, model: str, prompt_hash: str
+    ) -> None:
+        with self.conn:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO explanations VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (key, kind, text, provider, model, datetime.now(UTC).isoformat(), prompt_hash),
+            )
+
+    def explanation(self, key: int, kind: str) -> tuple[str, str] | None:
+        """(text, prompt_hash) for a position, or None. Read-only stores
+        opened on an older file without the table answer None."""
+        try:
+            row = self.conn.execute(
+                "SELECT text, prompt_hash FROM explanations WHERE key = ? AND kind = ?",
+                (key, kind),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        return (row[0], row[1]) if row else None
