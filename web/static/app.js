@@ -172,6 +172,7 @@ function showView(view) {
   $("#home-panel").classList.toggle("hidden", view !== "home");
   $("#session-panel").classList.toggle("hidden", view !== "session");
   $("#explore-panel").classList.toggle("hidden", view !== "explore");
+  $("#play-panel").classList.toggle("hidden", view !== "play");
   cg.setAutoShapes([]);
   $("#board-caption").textContent = "";
   if (view === "home") return loadHome();
@@ -545,6 +546,7 @@ async function loadProgress() {
   $("#tag-progress").innerHTML = tags.length
     ? `<p class="strong">By theme</p><table>${tags.map((t) => `<tr><td>${esc(state.vocab?.themes.find((x) => x.id === t.tag)?.label ?? t.tag)}</td><td class="num small">${t.wrong} of ${t.seen} wrong</td></tr>`).join("")}</table>`
     : "";
+  loadPlayouts();
   const ul = $("#events");
   ul.innerHTML = state.session.events.map((e) => `<li>${esc(e.at.slice(0, 16).replace("T", " "))} · ${esc(e.kind)}${e.data?.positions ? `: ${e.data.positions} positions` : e.data?.moves ? `: ${e.data.moves} moves` : ""}</li>`).join("");
 }
@@ -578,6 +580,7 @@ async function loadCard() {
   $("#continue").classList.add("hidden");
   $("#note").classList.add("hidden");
   $("#model-go").classList.add("hidden");
+  $("#play-go").classList.add("hidden");
   $("#card-tags").innerHTML = "";
   cg.setAutoShapes([]);
   const res = await api(`/api/drill/${encodeURIComponent(state.deck)}/next`);
@@ -602,7 +605,7 @@ async function loadCard() {
   renderLine($("#line"), shown, card.line.length - shown.length);
   if (pos) {
     chips($("#card-tags"), pos.tags);
-    const src = pos.source === "mine" ? "From one of your games." : "From a database game.";
+    const src = { mine: "From one of your games.", playout: "From one of your play-outs." }[pos.source] ?? "From a database game.";
     setStatus(`${src} Find the best move.`);
   } else if (card.leak) {
     const { wrong, reached } = card.leak;
@@ -671,6 +674,9 @@ async function onDrillMove(orig, dest, meta) {
     $("#continue").classList.remove("hidden");
     $("#continue").focus();
   }
+  // Any answered card can be played on from: the drill shows the right move,
+  // the play-out shows whether the plan behind it holds up.
+  $("#play-go").classList.toggle("hidden", $("#continue").classList.contains("hidden"));
   if (card.position?.url) {
     $("#board-caption").innerHTML = `<a href="${esc(card.position.url)}" target="_blank" rel="noopener">Open the source game</a>`;
   }
@@ -953,6 +959,164 @@ $("#build-form").addEventListener("submit", async (e) => {
     $("#build-go").disabled = false;
   }
 });
+
+// ---------------------------------------------------------------- play-outs
+
+const MARK_CLASS = { "??": "mark-blunder", "?": "mark-mistake", "?!": "mark-inaccuracy" };
+
+async function startPlay(body) {
+  if (state.view !== "play") state.playReturn = { view: state.view, tab: state.tab };
+  setStatusEl($("#play-status"), "Setting up the game...");
+  showView("play");
+  $("#play-review").classList.add("hidden");
+  try {
+    const g = await api("/api/play", body);
+    state.playStart = body;
+    renderPlay(g);
+  } catch (err) {
+    setStatusEl($("#play-status"), err.message, "bad");
+  }
+}
+
+async function openPlay(id) {
+  state.playReturn = { view: state.view, tab: state.tab };
+  showView("play");
+  const g = await api(`/api/play/${id}`);
+  state.playStart = { fen: g.start_fen, line: g.start_line, color: g.orientation, session: g.session };
+  renderPlay(g);
+}
+
+function renderPlay(g, animate = 0) {
+  state.play = g;
+  $("#play-opponent").textContent = `You play ${g.orientation} against ${g.opponent}`;
+  renderLine($("#play-line"), g.sans, g.start_ply);
+  const yours = g.status === "playing" && g.turn === g.orientation;
+  const show = () => {
+    cg.set({
+      fen: g.fen,
+      orientation: g.orientation,
+      turnColor: g.turn,
+      check: g.check,
+      lastMove: g.last_move ?? undefined,
+      movable: yours ? { color: g.orientation, dests: toDests(g.dests), events: { after: onPlayMove } } : { color: undefined, dests: new Map() },
+    });
+    cg.setAutoShapes([]);
+    if (animate) sound(g.check ? "check" : g.sans.at(-1)?.includes("x") ? "capture" : "move");
+  };
+  animate ? setTimeout(show, animate) : show();
+  const over = g.status !== "playing";
+  $("#play-finish").classList.toggle("hidden", g.status === "reviewed");
+  $("#play-finish").disabled = !g.moves.length;
+  $("#play-again").classList.toggle("hidden", !over);
+  if (g.status === "reviewed") renderReview(g);
+  else if (over) setStatusEl($("#play-status"), g.result === "*" ? "That is enough moves for one play-out. Review it." : `Game over: ${g.result}.`);
+  else setStatusEl($("#play-status"), yours ? "Your move." : "Opponent to move...");
+}
+
+async function onPlayMove(orig, dest, meta) {
+  const g = state.play;
+  sound(meta.captured ? "capture" : "move");
+  cg.set({ movable: { color: undefined } });
+  setStatusEl($("#play-status"), "Opponent thinking...");
+  try {
+    const next = await api(`/api/play/${g.id}/move`, { uci: withPromotion(g.fen, orig, dest) });
+    renderPlay(next, next.moves.length > g.moves.length + 1 ? 350 : 0);
+  } catch (err) {
+    setStatusEl($("#play-status"), err.message, "bad");
+    renderPlay(g);
+  }
+}
+
+$("#play-finish").addEventListener("click", async () => {
+  const g = state.play;
+  $("#play-finish").disabled = true;
+  cg.set({ movable: { color: undefined } });
+  try {
+    const { job } = await api(`/api/play/${g.id}/finish`, {});
+    setStatusEl($("#play-status"), "Reviewing...");
+    await waitJob(job, (j) => setStatusEl($("#play-status"), j.message || "Reviewing..."));
+    renderPlay(await api(`/api/play/${g.id}`));
+    sound("done");
+  } catch (err) {
+    setStatusEl($("#play-status"), err.message, "bad");
+    $("#play-finish").disabled = false;
+  }
+});
+
+function renderReview(g) {
+  const s = g.summary ?? {};
+  const count = (n, word) => (n ? `${n} ${word}${n > 1 ? "s" : ""}` : "");
+  const marks = [count(s.blunders, "blunder"), count(s.mistakes, "mistake"), count(s.inaccuracies, "inaccuracy").replace("inaccuracys", "inaccuracies")].filter(Boolean);
+  setStatusEl($("#play-status"), g.result === "*" ? "Reviewed." : `Game over: ${g.result}. Reviewed.`, "good");
+  $("#play-summary").textContent = `${marks.length ? marks.join(", ") : "No real mistakes"} in ${s.moves} moves · average loss ${s.average_loss} cp`;
+  const body = $("#play-marks tbody");
+  body.innerHTML = "";
+  for (const m of g.review ?? []) {
+    if (!m.ours || !m.mark) continue;
+    const ply = chessPly(m.fen);
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><span></span><span class="${MARK_CLASS[m.mark]}"></span></td><td class="small"></td><td class="num small">${evalText(m.eval_before)} → ${evalText(m.eval_after)}</td>`;
+    tr.children[0].children[0].textContent = numbered([m.san], ply);
+    tr.children[0].children[1].textContent = m.mark;
+    tr.children[1].textContent = m.best_san ? `best ${numbered(m.best_pv?.length ? m.best_pv.slice(0, 3) : [m.best_san], ply)}` : "";
+    tr.addEventListener("click", () => {
+      body.querySelectorAll("tr").forEach((r) => r.classList.toggle("active", r === tr));
+      const shapes = [{ orig: m.uci.slice(0, 2), dest: m.uci.slice(2, 4), brush: "red" }];
+      if (m.best_uci) shapes.push({ orig: m.best_uci.slice(0, 2), dest: m.best_uci.slice(2, 4), brush: "green" });
+      cg.set({ fen: m.fen, lastMove: undefined, check: false, movable: { color: undefined } });
+      cg.setAutoShapes(shapes);
+    });
+    body.append(tr);
+  }
+  if (!body.children.length) body.innerHTML = `<tr><td class="muted small">Nothing the engine marked. Well played.</td></tr>`;
+  $("#play-coach").textContent = g.coach ?? "No coach review (the coach is off or could not answer with checked moves).";
+  $("#play-drilled").textContent = g.drilled
+    ? `${g.drilled} position${g.drilled > 1 ? "s" : ""} added to this session's drills.`
+    : g.session ? "" : "Start a play-out from a session to turn mistakes into drills.";
+  $("#play-review").classList.remove("hidden");
+}
+
+function chessPly(fen) {
+  const [, turn, , , , full] = fen.split(" ");
+  return (Number(full) - 1) * 2 + (turn === "b" ? 1 : 0);
+}
+
+$("#play-again").addEventListener("click", () => startPlay(state.playStart));
+$("#play-back").addEventListener("click", () => {
+  const r = state.playReturn ?? { view: "home" };
+  state.play = null;
+  showView(r.view);
+  if (r.view === "session") showTab(r.tab === "model" ? "drill" : r.tab);
+});
+
+$("#play-go").addEventListener("click", () => {
+  const card = state.card;
+  if (!card) return;
+  startPlay({ fen: card.fen, line: card.line, color: card.orientation, session: state.session?.id ?? null });
+});
+
+$("#ex-play").addEventListener("click", () => {
+  startPlay({ moves: state.exMoves, color: state.exOrientation, session: state.view === "session" ? state.session.id : null });
+});
+
+async function loadPlayouts() {
+  const el = $("#playouts");
+  const res = await api(`/api/sessions/${encodeURIComponent(state.session.id)}/playouts`);
+  if (!res.playouts.length) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = `<p class="strong">Play-outs</p><table><tbody></tbody></table>`;
+  const body = el.querySelector("tbody");
+  for (const p of res.playouts) {
+    const s = p.summary;
+    const tr = document.createElement("tr");
+    const verdict = s ? `${s.blunders}??, ${s.mistakes}?, ${s.inaccuracies}?!` : p.status;
+    tr.innerHTML = `<td class="small">${esc(p.created_at.slice(0, 10))} · ${esc(p.opponent)}</td><td class="num small">${p.moves} plies</td><td class="num small">${esc(verdict)}</td>`;
+    tr.addEventListener("click", () => openPlay(p.id));
+    body.append(tr);
+  }
+}
 
 await refreshState();
 loadVocab();

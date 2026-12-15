@@ -104,6 +104,7 @@
         <div class="actions">
           <button id="continue" class="primary hidden">Continue</button>
           <button id="model-go" class="hidden">Model game</button>
+          <button id="play-go" class="hidden">Play it out</button>
         </div>
         <p id="drill-empty" class="muted hidden"></p>
       </section>
@@ -159,6 +160,7 @@
         <p class="strong">Where you go wrong</p>
         <table id="weakest"><tbody></tbody></table>
         <div id="tag-progress"></div>
+        <div id="playouts"></div>
         <p class="strong">History</p>
         <ul id="events" class="list muted small"></ul>
       </section>
@@ -176,6 +178,30 @@
       </section>
     </aside>
 
+    <!-- A play-out: the position played on against Maia, then reviewed. -->
+    <aside id="play-panel" class="panel hidden">
+      <div class="row">
+        <button id="play-back" class="plain">&lsaquo; Back</button>
+        <span id="play-opponent" class="muted small"></span>
+      </div>
+      <div id="play-line" class="moves"></div>
+      <div id="play-status" class="status"></div>
+      <div class="actions">
+        <button id="play-finish" class="primary">Finish and review</button>
+        <button id="play-again" class="hidden">Play it again</button>
+      </div>
+      <div id="play-review" class="hidden">
+        <p id="play-summary" class="strong"></p>
+        <table id="play-marks"><tbody></tbody></table>
+        <p class="label">Coach</p>
+        <p id="play-coach" class="note"></p>
+        <p id="play-drilled" class="muted small"></p>
+      </div>
+      <p class="muted small">Play on against a human-like opponent at your level. When you
+        stop, the engine checks every move you made, and the costly ones go into this
+        session's drills.</p>
+    </aside>
+
     <!-- The explorer, also mounted inside a session's Explore tab. -->
     <aside id="explore-panel" class="panel hidden">
       <div id="explore-slot">
@@ -189,6 +215,7 @@
             <button id="ex-undo">Back</button>
             <button id="ex-reset">Reset</button>
             <button id="ex-flip" class="plain">Flip</button>
+            <button id="ex-play" class="plain">Play from here</button>
           </div>
           <div id="ex-session-actions" class="hidden">
             <p id="ex-rep" class="muted small"></p>

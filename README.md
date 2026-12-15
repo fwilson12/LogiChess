@@ -66,6 +66,16 @@ Theme sessions search an index of tagged positions. Your games are indexed autom
 .venv\Scripts\python -m themes search pawn_storm_against --color black --opening kid
 ```
 
+After changing the detectors, check them against the hand-labelled positions and retag the index (minutes, no dump needed):
+
+```powershell
+.venv\Scripts\python -m themes check
+.venv\Scripts\python -m themes retag
+.venv\Scripts\python -m themes sample pawn_storm_against --n 5
+```
+
+**Play it out.** After a drill answer, "Play it out" plays the position on against Maia at your level (set `PLAYER_RATING=1650` in `.env`, otherwise the middle of the database's band; without lc0 a weakened Stockfish plays). "Play from here" in Explore does the same from any position. When you finish, Stockfish marks your moves, the coach writes a short review, and your mistakes become cards in the session's drills.
+
 The design and the plan for what comes next are in [docs/sessions-design.md](docs/sessions-design.md).
 
 ## Tests and lint

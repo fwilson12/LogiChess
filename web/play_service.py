@@ -126,12 +126,14 @@ class PlayMixin:
         moves: list[str] | None = None,
         color: str | None = None,
         session: str | None = None,
+        line: list[str] | None = None,
     ) -> dict:
         """Start from a FEN (with the SAN line that led there, if known) or
         from UCI moves from the start position. The user plays `color`, by
         default the side to move."""
-        line: list[str] = []
+        line = list(line or [])[-40:] if fen is not None else []
         if moves is not None and fen is None:
+            line = []
             board = chess.Board()
             for uci in moves:
                 move = board.parse_uci(uci)
@@ -204,7 +206,7 @@ class PlayMixin:
             engine = LockedEngine(self.analysis_engine, self._guess_lock)  # type: ignore[attr-defined]
 
             def tick(done: int, total: int) -> None:
-                job.message = f"engine check: {done} of {total} positions"
+                job.message = f"Engine check: {done} of {total} positions"
 
             moves = review(engine, p.start_fen, p.moves, p.user, progress=tick)
             entries = [m.to_dict() for m in moves]
@@ -214,7 +216,7 @@ class PlayMixin:
             drilled = self._drill_mistakes(p, entries) if p.session else 0
             coach = None
             if self.provider_factory is not None:  # type: ignore[attr-defined]
-                job.message = "the coach is writing a review"
+                job.message = "The coach is writing a review"
                 goal = context = ""
                 if p.session:
                     with self.sessions() as s:  # type: ignore[attr-defined]
@@ -231,7 +233,7 @@ class PlayMixin:
             with self.plays() as store:
                 store.update(pid, coach=coach, drilled=drilled)
             job.result = {**summ, "drilled": drilled, "coach": coach is not None}
-            job.message = "review ready"
+            job.message = "Review ready"
             job.status = "done"
         except Exception as e:  # surfaced to the UI
             job.status = "error"
@@ -246,12 +248,15 @@ class PlayMixin:
                 return 0
             positions, cards = [], []
             game_sans = [e["san"] for e in entries]
+            # Cards replay their line from the initial position, so keep the
+            # line only when it really leads to the start (not for a bare FEN).
+            prefix = p.start_line if _leads_to(p.start_line, p.start_fen) else None
             for e in entries:
                 if not e["ours"] or e["loss"] < DRILL_CP or not e.get("best_uci"):
                     continue
                 board = chess.Board(e["fen"])
                 key = _key(board)
-                line = p.start_line + game_sans[: e["ply"]]
+                line = prefix + game_sans[: e["ply"]] if prefix is not None else []
                 positions.append(
                     SessionPosition(
                         session=sess.id,
@@ -303,6 +308,16 @@ class PlayMixin:
                 for p in items
             ]
         }
+
+
+def _leads_to(line: list[str], fen: str) -> bool:
+    board = chess.Board()
+    try:
+        for san in line:
+            board.push_san(san)
+    except ValueError:
+        return False
+    return board.board_fen() == chess.Board(fen).board_fen()
 
 
 def _key(board: chess.Board) -> int:

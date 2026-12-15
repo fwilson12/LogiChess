@@ -133,9 +133,9 @@ def client(tmp_path: Path):
         tmp_path / "drill.sqlite",
         lambda: MaterialEngine(),
         provider_factory=lambda: provider,
-        # The opponent always takes the queen when it can, else plays the first move.
+        # Scripted: the opponent takes the queen, then blocks the check.
         opponent_factory=lambda: MaiaOpponent(
-            ScriptedPolicy({"d8d7": 1.0, "e8f7": 0.5, "d7d8": 1.0}), name="Maia test"
+            ScriptedPolicy({"d8d7": 1.0, "d7d8": 1.0}), name="Maia test"
         ),
     )
     with TestClient(create_app(service)) as c:

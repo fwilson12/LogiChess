@@ -182,3 +182,11 @@ fieldset label { display: flex; gap: 6px; align-items: flex-start; cursor: point
 
 #ask-form label { display: block; }
 #session-list td.bar { vertical-align: middle; }
+
+#play-review { display: flex; flex-direction: column; gap: 8px; }
+#play-review p { margin: 0; }
+#play-marks td:first-child { white-space: nowrap; color: var(--strong); }
+.mark-blunder { color: var(--bad); }
+.mark-mistake { color: #d59020; }
+.mark-inaccuracy { color: #56b4e9; }
+#play-marks tr.active { background: #302e2c; }

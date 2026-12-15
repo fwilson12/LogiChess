@@ -1,7 +1,8 @@
 # Training sessions: design and phased plan
 
 Status: written 2026-12-15 before implementation, then updated to match what
-was built. Phases 1 to 4 are built; phase 5 is future work. Where the build
+was built. Phases 1 to 4 are built. Phase 5 has started: sharper theme
+detection and play-outs against Maia are built; the rest is future work. Where the build
 differed from the first draft, this document now describes the build.
 
 ## Goal
@@ -75,24 +76,38 @@ alone (python-chess, no engine). Tags are relative to the side to move, so a
 drill position "Black to move, facing a kingside pawn storm" has the tag
 `pawn_storm_against`. First vocabulary:
 
-| Tag                   | Detector (side to move = "us")                                         |
+| Tag                   | Detector (side to move = "us"), detector version 2                      |
 | --------------------- | ---------------------------------------------------------------------- |
-| `pawn_storm_against`  | our king castled on a wing; two enemy pawns on that wing's files (f-h or a-c) pushed two squares, one into our half, or one on our 3rd rank |
+| `pawn_storm_against`  | our king castled, they still have a queen, and their pawns on that wing are coming: two pushed two squares with one in our half, one on our 3rd rank, or one already hitting the pawns in front of our king |
 | `pawn_storm_for`      | the mirror: we are storming their king                                  |
 | `opposite_castling`   | kings on opposite wings, both off the centre files                     |
-| `closed_center`       | locked pawn chains on d and/or e files (pawns blocking each other)    |
+| `closed_center`       | two pawn pairs on the c to f files locked head on, one of them on d or e |
 | `open_center`         | no pawns on d and e files                                              |
 | `iqp_us` / `iqp_them` | isolated d-pawn                                                         |
 | `hanging_pawns`       | c+d pawns side by side with no b/e neighbours                          |
-| `queenside_majority`  | more pawns on a-c than the opponent                                    |
-| `open_file_king`      | a half-open or open file next to our king                              |
+| `queenside_majority`  | more pawns on a-c (at least two), the opponent has the majority elsewhere, and no minority attack is hitting it |
+| `open_file_king`      | a file next to our castled king with none of our pawns, and they have a queen or rook to use it (not in an endgame) |
 | `bishop_pair`         | we have both bishops, they do not                                      |
 | `endgame`             | no queens, or little material left                                     |
 | `rook_endgame`        | only rooks and pawns                                                   |
 | `tactic`              | engine-only tag: the best move beats the second best by 150+ cp. Added when a position is analysed, not by the board pass |
+| `minority_attack`     | two queenside pawns and no c-pawn, b-pawn pushed against three pawns including a c-pawn (Carlsbad) |
+| `passed_pawn_us` / `_them` | a passed pawn on its 5th rank or beyond                          |
+| `king_center_us` / `_them` | past move 10 with queens on, the king still on d or e and unable to castle or with no pawn in front |
 
-The detectors are deliberately simple and explainable. They are the
-"theme classifier" and the main place to improve later (see phase 5).
+The detectors are deliberately simple and explainable. Tags are a bitmask
+over the ordered theme list, so new themes are only ever appended.
+
+`tests/fixtures/theme_labels.json` is a hand-labelled set: positions (by
+moves or FEN) with the tags they must have and must not have, written from
+the structures the detectors used to get wrong (a Yugoslav h-pawn storm,
+false storms and open files in endgames, Carlsbad and French chains read as
+"closed centre" or "queenside majority"). `python -m themes check` scores
+the detectors against it, a test keeps it at zero wrong, and `python -m
+themes sample <tag>` prints random indexed positions with analysis links for
+eyeballing more. The index records its detector version; when the detectors
+change, `python -m themes retag` recomputes every stored position from the
+stored game moves (no dump needed).
 
 ## Data
 
@@ -241,17 +256,46 @@ can refill a theme session from the latest games first.
 4. **Theme search.** Feature detectors, theme index (user games and dump),
    search and ranking, engine vetting, theme session build job,
    precomputed explanations, per-tag progress.
-5. **Later.** Better classifier (learned tags from engine features, or
-   model-labelled samples checked against detectors), puzzles from the
-   Lichess puzzle CSV keyed by theme, endgame sessions from tablebase
-   positions, "play it out" mode against Maia from a session position,
-   per-user game review that proposes sessions on its own.
+5. **Further.** Built: sharper detectors with a labelled check set and
+   versioned retagging; play-outs against Maia with engine and coach
+   review feeding mistakes back into the deck. Still to do: puzzles from
+   the Lichess puzzle CSV keyed by theme, endgame sessions from tablebase
+   positions, a larger index (more dump months), per-user game review that
+   proposes sessions on its own, and a learned classifier if the
+   hand-written detectors stop being enough.
+
+## Play-outs (phase 5)
+
+A session position is a moment from a game; the drill asks for one move,
+but the plan behind it only shows over the next ten. "Play it out" (after a
+drill answer, or "Play from here" in the explorer) starts a game from the
+position against Maia at the user's level (`PLAYER_RATING` in `.env`, else
+the middle of the database's band). Maia's policy is sampled, not
+maximised, with moves under 3% dropped, so games vary and stay human.
+Without lc0 a depth-6 Stockfish picking among moves within 0.8 pawns of
+its best stands in, and the panel names which opponent is playing.
+
+Finishing starts a review job (`play/review.py`): Stockfish checks every
+position at depth 14, the user's moves are marked `?!`, `?` and `??` at 50,
+100 and 300 cp lost (evals capped at 10 pawns), and positions with a loss of
+50 cp or more get the engine's best line. The coach gets the whole game with
+evals and marks plus those lines (`coach.explain.build_review`) and writes a
+short review; like every coach answer, any move it names must be legal in a
+position it was shown, or the answer is retried and then dropped. Mistakes
+of a pawn or more become cards in the session's deck (source `playout`,
+ahead of other new cards), so the lesson comes back through FSRS. Games and
+reviews live in `data/play.sqlite`; the session's Progress tab lists them.
 
 ## Risks and choices
 
 - **Theme detection is heuristic.** The detectors will have false positives.
   Kept explainable (each tag has a one-line rule) and shown to the user next
-  to each position, so a wrong tag is visible. Phase 5 improves it.
+  to each position, so a wrong tag is visible. The labelled set catches
+  regressions; add a position to it whenever a wrong tag shows up.
+- **Maia is not a person.** One node of policy plays like a club player
+  most of the time but can miss simple tactics a human would see, or play
+  oddly in endgames. Reviews judge the user's moves only, never the
+  opponent's, so a lucky win does not hide a mistake.
 - **Dump slice size.** Indexing 92k games every ply is slow in pure Python;
   we sample plies 14 to 60 and store only tagged positions, and the index is
   resumable. A few tens of thousands of games is plenty for a session.

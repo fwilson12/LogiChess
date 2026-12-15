@@ -66,6 +66,7 @@ class PlayStart(BaseModel):
     moves: list[str] | None = None  # UCI from the start, when there is no FEN
     color: str | None = None
     session: str | None = None
+    line: list[str] | None = None  # SAN that led to `fen`, for the coach's context
 
 
 class PlayMove(BaseModel):
@@ -245,7 +246,7 @@ def create_app(service: Service) -> FastAPI:
     @app.post("/api/play")
     def play_start(req: PlayStart) -> dict:
         try:
-            return service.play_start(req.fen, req.moves, req.color, req.session)
+            return service.play_start(req.fen, req.moves, req.color, req.session, req.line)
         except KeyError as e:
             raise HTTPException(404, f"no session {e}") from e
         except ValueError as e:
