@@ -46,6 +46,27 @@ def main(argv: list[str] | None = None) -> None:
         with PositionDB(db_path) as db:
             return open_predictor(band_rating(db.meta(), db_path))
 
+    def opponent_factory():
+        # Play-outs: Maia at the player's level. PLAYER_RATING in .env wins;
+        # otherwise the middle of the position DB's band. Its own lc0
+        # process, so a game never waits on a build's predictor.
+        import os
+
+        from engine.maia import band_rating, open_predictor
+        from play.opponent import MaiaOpponent
+        from tree import PositionDB
+
+        rating = None
+        if os.environ.get("PLAYER_RATING", "").isdigit():
+            rating = int(os.environ["PLAYER_RATING"])
+        elif service.db_path is not None:
+            with PositionDB(service.db_path) as db:
+                rating = band_rating(db.meta(), service.db_path)
+        predictor = open_predictor(rating)
+        if predictor is None:
+            return None
+        return MaiaOpponent(predictor, name=f"Maia {predictor.name.removeprefix('maia-')}")
+
     def provider_factory():
         # The coach backend from .env (claude_cli by default). Only used when
         # the user asks: Explain in the explorer, or reading a typed request.
@@ -65,6 +86,7 @@ def main(argv: list[str] | None = None) -> None:
         fetcher_factory=make_fetcher,
         games_path=GAMES_DB,
         provider_factory=provider_factory,
+        opponent_factory=opponent_factory,
     )
     print(f"LogiChess on http://localhost:{args.port}  (db: {service.db_path})")
     uvicorn.run(create_app(service), host="127.0.0.1", port=args.port, log_level="warning")

@@ -61,6 +61,17 @@ class AnswerRequest(BaseModel):
     ms: int | None = None
 
 
+class PlayStart(BaseModel):
+    fen: str | None = None
+    moves: list[str] | None = None  # UCI from the start, when there is no FEN
+    color: str | None = None
+    session: str | None = None
+
+
+class PlayMove(BaseModel):
+    uci: str
+
+
 def create_app(service: Service) -> FastAPI:
     app = FastAPI(title="LogiChess", docs_url=None, redoc_url=None)
 
@@ -228,6 +239,47 @@ def create_app(service: Service) -> FastAPI:
             return service.explain_position(req.moves, req.session)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+
+    # -- play-outs ---------------------------------------------------------
+
+    @app.post("/api/play")
+    def play_start(req: PlayStart) -> dict:
+        try:
+            return service.play_start(req.fen, req.moves, req.color, req.session)
+        except KeyError as e:
+            raise HTTPException(404, f"no session {e}") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/play/{pid}")
+    def play_get(pid: str) -> dict:
+        try:
+            return service.play_get(pid)
+        except KeyError as e:
+            raise HTTPException(404, "no such game") from e
+
+    @app.post("/api/play/{pid}/move")
+    def play_move(pid: str, req: PlayMove) -> dict:
+        try:
+            return service.play_move(pid, req.uci)
+        except KeyError as e:
+            raise HTTPException(404, "no such game") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/play/{pid}/finish")
+    def play_finish(pid: str) -> dict:
+        try:
+            job = service.play_finish(pid)
+        except KeyError as e:
+            raise HTTPException(404, "no such game") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"job": job.id}
+
+    @app.get("/api/sessions/{sid}/playouts")
+    def session_playouts(sid: str) -> dict:
+        return service.session_playouts(sid)
 
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     if CHESSGROUND.exists():

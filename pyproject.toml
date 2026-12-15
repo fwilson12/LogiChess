@@ -24,7 +24,7 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["ingest", "tree", "engine", "repertoire", "drill", "games", "coach", "web", "sessions", "themes"]
+packages = ["ingest", "tree", "engine", "repertoire", "drill", "games", "coach", "web", "sessions", "themes", "play"]
 
 [tool.ruff]
 line-length = 100

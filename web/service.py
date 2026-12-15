@@ -23,6 +23,7 @@ from repertoire.gaps import GAP_MIN_GAMES, find_gaps, format_line
 from sessions import openings
 from sessions.spec import SessionSpec
 from tree import PositionDB
+from web.play_service import PlayMixin
 from web.session_service import SessionMixin
 
 # A correct answer that took this long counts as Hard rather than Good: the
@@ -130,7 +131,7 @@ class Job:
     result: dict = field(default_factory=dict)
 
 
-class Service(SessionMixin):
+class Service(SessionMixin, PlayMixin):
     Job = Job
 
     def __init__(
@@ -147,7 +148,15 @@ class Service(SessionMixin):
         games_path: Path | None = None,
         provider_factory=None,
         themes_path: Path | None = None,
+        play_path: Path | None = None,
+        opponent_factory=None,
     ) -> None:
+        self.play_path = play_path or drill_path.with_name("play.sqlite")
+        # Returns a play-out opponent (Maia at the user's level) or None, in
+        # which case a weakened Stockfish plays. Called once, lazily.
+        self.opponent_factory = opponent_factory
+        self._opponent = None
+        self._opponent_lock = threading.Lock()
         self.themes_path = themes_path or drill_path.with_name("themes.sqlite")
         # Sessions sit next to the drill file unless told otherwise, so a test
         # with a temporary drill file gets temporary sessions too.

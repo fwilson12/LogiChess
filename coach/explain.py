@@ -162,3 +162,68 @@ def explain(provider: ExplainProvider, prompt: Prompt, tries: int = 2) -> str | 
             "Use only the listed moves."
         )
     return None
+
+
+def build_review(
+    start_fen: str,
+    moves: list[dict],
+    user: chess.Color,
+    result: str,
+    goal: str = "",
+    context: str = "",
+) -> Prompt:
+    """A prompt for reviewing a play-out. `moves` are MoveReview dicts (see
+    play/review.py): every move with evals from the student's side, and the
+    engine's best line where the student lost ground."""
+    start = chess.Board(start_fen)
+    us = _side(user)
+    mentioned: list[str] = []
+    boards = [start]
+    parts: list[str] = []
+    if goal:
+        parts.append(f"Training goal: {goal}.")
+    if context.strip():
+        parts.append(f"The student's notes on their preferences: {context.strip()[:400]}")
+    parts += [
+        f"The student played {us} from this position against a club-level opponent.",
+        f"Start FEN: {start_fen}",
+        "",
+        "The game, with the engine's eval after each move (pawns, from the student's side):",
+    ]
+    sans = [m["san"] for m in moves]
+    mentioned += sans
+    for m in moves:
+        ply = chess.Board(m["fen"]).ply()
+        tag = f" {m['mark']}" if m["mark"] else ""
+        who = "student" if m["ours"] else "opponent"
+        parts.append(f"  {_numbered([m['san']], ply)}{tag} ({who}, {m['eval_after'] / 100:+.2f})")
+    costly = [m for m in moves if m["ours"] and m.get("best_san")]
+    if costly:
+        parts += ["", "Where the student lost ground, and the engine's line instead:"]
+        for m in costly:
+            b = chess.Board(m["fen"])
+            boards.append(b)
+            ply = b.ply()
+            mentioned.append(m["best_san"])
+            mentioned += m.get("best_pv", [])
+            parts.append(
+                f"  At {_numbered([m['san']], ply)} (lost {m['loss'] / 100:.1f} pawns): "
+                f"engine prefers {_numbered(m.get('best_pv') or [m['best_san']], ply)}"
+            )
+    final = moves[-1]["eval_after"] / 100 if moves else 0.0
+    parts += [
+        "",
+        f"Result: {result if result != '*' else 'stopped'}; final eval {final:+.2f} for the "
+        "student.",
+        "",
+        "Write a short review (3 to 6 sentences, under 140 words) for a club player: what the "
+        "student's plan was and whether it worked, the most important mistake and the idea "
+        "behind the engine's better move, and one thing to remember from this game. Name "
+        "only moves that appear above, in SAN with move numbers. Do not invent variations.",
+    ]
+    text = "\n".join(parts)
+    allowed = AllowedMoves.build(boards, mentioned)
+    digest = hashlib.sha256(
+        f"{PROMPT_VERSION}\n{SYSTEM_PROMPT}\nreview\n{text}".encode()
+    ).hexdigest()
+    return Prompt(text, allowed, digest)
