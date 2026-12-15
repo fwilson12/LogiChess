@@ -184,6 +184,22 @@ def create_app(service: Service) -> FastAPI:
             raise HTTPException(404, "no such session") from e
         return {"job": service.start_session_build(sid).id}
 
+    @app.get("/api/sessions/{sid}/positions")
+    def session_positions(sid: str) -> dict:
+        try:
+            return service.session_positions(sid)
+        except KeyError as e:
+            raise HTTPException(404, "no such session") from e
+
+    @app.post("/api/sessions/{sid}/notes")
+    def session_notes(sid: str) -> dict:
+        try:
+            return {"job": service.start_session_notes(sid).id}
+        except KeyError as e:
+            raise HTTPException(404, "no such session") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
     @app.post("/api/parse")
     def parse(req: ParseRequest) -> dict:
         return service.parse_request(req.text, req.use_model)

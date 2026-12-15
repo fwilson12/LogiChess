@@ -13,8 +13,8 @@
   <header>
     <span class="brand">LogiChess</span>
     <nav>
-      <button data-view="drill" class="active">Drill</button>
-      <button data-view="build">New opening</button>
+      <button data-view="home" class="active">Sessions</button>
+      <button data-view="explore">Explore</button>
     </nav>
     <span id="dbinfo" class="muted"></span>
   </header>
@@ -22,71 +22,208 @@
   <main>
     <section class="board-wrap">
       <div id="board" class="cg-wrap"></div>
+      <div id="board-caption" class="muted small"></div>
     </section>
 
-    <aside id="drill-panel" class="panel">
-      <div class="row">
-        <select id="rep-select" aria-label="Repertoire"></select>
-        <span id="counts" class="muted"></span>
+    <!-- Sessions home: ask for something, or pick up a session. -->
+    <aside id="home-panel" class="panel">
+      <form id="ask-form">
+        <label for="ask" class="strong">What do you want to work on?</label>
+        <textarea id="ask" rows="3" placeholder="e.g. Pirc vs e4, or: help me practice responding to kingside pawn attacks in the King's Indian as Black"></textarea>
+        <div class="actions">
+          <button type="submit" id="ask-go">Read request</button>
+          <button type="button" id="ask-board" class="plain">Pick moves on the board</button>
+        </div>
+      </form>
+
+      <div id="spec-card" class="card hidden">
+        <p id="spec-summary" class="strong"></p>
+        <p id="spec-notes" class="muted small"></p>
+        <div class="grid">
+          <label>Kind
+            <select id="spec-kind">
+              <option value="opening">Opening lines</option>
+              <option value="theme">Themed positions</option>
+            </select>
+          </label>
+          <label>I play
+            <select id="spec-color">
+              <option value="white">White</option>
+              <option value="black">Black</option>
+            </select>
+          </label>
+          <label class="wide">Opening
+            <select id="spec-opening"><option value="">(none)</option></select>
+          </label>
+          <label class="theme-only">Positions
+            <input id="spec-size" type="number" min="5" max="200" value="30">
+          </label>
+        </div>
+        <fieldset id="spec-themes" class="theme-only">
+          <legend class="muted small">Themes (all must apply)</legend>
+        </fieldset>
+        <div class="actions">
+          <input id="spec-title" placeholder="Title (optional)">
+          <button id="spec-go">Start session</button>
+        </div>
+        <div id="spec-status" class="status"></div>
       </div>
-      <div id="line" class="moves"></div>
-      <div id="status" class="status"></div>
-      <p id="move-stats" class="muted small hidden"></p>
-      <p id="note" class="note hidden"></p>
-      <div class="actions">
-        <button id="continue" class="hidden">Continue</button>
-        <button id="model-go" class="hidden">Model game</button>
+
+      <div>
+        <div class="row"><span class="strong">Your sessions</span>
+          <label class="muted small"><input type="checkbox" id="show-archived"> archived</label></div>
+        <table id="session-list"><tbody></tbody></table>
       </div>
-      <p id="drill-empty" class="muted hidden"></p>
-      <details id="gaps">
-        <summary>Biggest gaps</summary>
-        <p class="muted small">Positions this repertoire does not cover, by how often a game gets there.
-          Click one to explore it.</p>
-        <table id="gaps-table">
-          <tbody></tbody>
-        </table>
-      </details>
     </aside>
 
-    <aside id="model-panel" class="panel hidden">
+    <!-- One session: drill, explore, lines, progress, notes. -->
+    <aside id="session-panel" class="panel hidden">
       <div class="row">
-        <span id="model-players"></span>
-        <a id="model-link" class="muted small" target="_blank" rel="noopener"></a>
+        <button id="back-home" class="plain">&lsaquo; Sessions</button>
+        <span id="session-counts" class="muted small"></span>
       </div>
-      <div id="model-line" class="moves"></div>
-      <div id="model-status" class="status"></div>
-      <div id="model-score" class="muted"></div>
-      <div class="actions">
-        <button id="model-next" class="hidden">Another game</button>
-        <button id="model-back">Back to drill</button>
+      <div>
+        <div id="session-title" class="title"></div>
+        <div id="session-summary" class="muted small"></div>
+        <div id="session-status" class="status small"></div>
       </div>
-      <p class="muted small">Guess the moves the game continued with. A move the engine rates
-        within 0.3 pawns of its best counts too.</p>
+      <div class="tabs">
+        <button data-tab="drill" class="active">Drill</button>
+        <button data-tab="explore">Explore</button>
+        <button data-tab="lines">Lines</button>
+        <button data-tab="progress">Progress</button>
+        <button data-tab="notes">Notes</button>
+      </div>
+
+      <section id="tab-drill" class="tab">
+        <div id="line" class="moves"></div>
+        <div id="card-tags" class="chips"></div>
+        <div id="status" class="status"></div>
+        <p id="move-stats" class="muted small hidden"></p>
+        <p id="note" class="note hidden"></p>
+        <div class="actions">
+          <button id="continue" class="primary hidden">Continue</button>
+          <button id="model-go" class="hidden">Model game</button>
+        </div>
+        <p id="drill-empty" class="muted hidden"></p>
+      </section>
+
+      <section id="tab-model" class="tab hidden">
+        <div class="row">
+          <span id="model-players"></span>
+          <a id="model-link" class="muted small" target="_blank" rel="noopener"></a>
+        </div>
+        <div id="model-line" class="moves"></div>
+        <div id="model-status" class="status"></div>
+        <div id="model-score" class="muted"></div>
+        <div class="actions">
+          <button id="model-next" class="hidden">Another game</button>
+          <button id="model-back">Back to drill</button>
+        </div>
+        <p class="muted small">Guess the moves the game continued with. A move the engine rates
+          within 0.3 pawns of its best counts too.</p>
+      </section>
+
+      <section id="tab-explore" class="tab hidden">
+        <div id="session-explore-slot"></div>
+      </section>
+
+      <section id="tab-lines" class="tab hidden">
+        <div id="lines-opening">
+          <p class="muted small">Start line: <span id="lines-start"></span></p>
+          <p class="strong">Preferred lines</p>
+          <p class="muted small">Kept in the repertoire whatever the database says. Add one from
+            the Explore tab, then rebuild.</p>
+          <ul id="preferred" class="list"></ul>
+          <div class="actions"><button id="rebuild">Rebuild repertoire</button></div>
+          <details id="gaps">
+            <summary>Biggest gaps</summary>
+            <p class="muted small">Positions this repertoire does not cover, by how often a game
+              gets there. Click one to explore it.</p>
+            <table id="gaps-table"><tbody></tbody></table>
+          </details>
+        </div>
+        <div id="lines-theme" class="hidden">
+          <p class="muted small">Positions in this session, your own games first.</p>
+          <table id="positions-table"><tbody></tbody></table>
+          <div class="actions"><button id="refill">Find more positions</button></div>
+        </div>
+      </section>
+
+      <section id="tab-progress" class="tab hidden">
+        <div id="progress-grid" class="stats"></div>
+        <p class="strong">Where you go wrong</p>
+        <table id="weakest"><tbody></tbody></table>
+        <div id="tag-progress"></div>
+        <p class="strong">History</p>
+        <ul id="events" class="list muted small"></ul>
+      </section>
+
+      <section id="tab-notes" class="tab hidden">
+        <p class="muted small">Your own notes for this session: lines you prefer, ideas to
+          remember. The coach reads them as context when it explains positions here; they never
+          change which moves are drilled.</p>
+        <textarea id="context" rows="8"></textarea>
+        <div class="actions">
+          <button id="context-save">Save notes</button>
+          <button id="archive" class="plain">Archive session</button>
+        </div>
+        <div id="context-status" class="status small"></div>
+      </section>
     </aside>
 
-    <aside id="build-panel" class="panel hidden">
-      <p class="muted">Play the opening's first moves on the board, or pick them from the list.
-        Moves after your first one are kept fixed in the repertoire.</p>
-      <div id="build-line" class="moves"></div>
-      <div class="actions">
-        <button id="undo">Back</button>
-        <button id="reset">Reset</button>
+    <!-- The explorer, also mounted inside a session's Explore tab. -->
+    <aside id="explore-panel" class="panel hidden">
+      <div id="explore-slot">
+        <div id="explorer-box">
+          <div class="row">
+            <span id="ex-opening" class="strong"></span>
+            <span id="ex-games" class="muted small"></span>
+          </div>
+          <div id="ex-line" class="moves"></div>
+          <div class="actions">
+            <button id="ex-undo">Back</button>
+            <button id="ex-reset">Reset</button>
+            <button id="ex-flip" class="plain">Flip</button>
+          </div>
+          <div id="ex-session-actions" class="hidden">
+            <p id="ex-rep" class="muted small"></p>
+            <button id="ex-prefer">Prefer this line</button>
+          </div>
+          <div id="ex-tags" class="chips"></div>
+          <table id="explorer">
+            <thead><tr><th>Move</th><th class="num">Games</th><th></th><th class="num">Score</th><th class="num">You</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <div>
+            <p class="label">Engine</p>
+            <div id="ex-engine" class="engine muted small">...</div>
+          </div>
+          <div>
+            <p class="label">Your games</p>
+            <div id="ex-mine" class="muted small"></div>
+          </div>
+          <div>
+            <p class="label">Coach</p>
+            <p id="ex-explain-text" class="note hidden"></p>
+            <button id="ex-explain">Explain this position</button>
+            <span id="ex-explain-status" class="muted small"></span>
+          </div>
+        </div>
       </div>
-      <table id="explorer">
-        <thead><tr><th>Move</th><th class="num">Games</th><th></th><th class="num">Score</th></tr></thead>
-        <tbody></tbody>
-      </table>
       <form id="build-form">
+        <p class="strong">Start an opening session from here</p>
+        <p class="muted small">Moves after your first one are kept fixed in the repertoire.</p>
         <label>I play
           <select id="build-color">
             <option value="black">Black</option>
             <option value="white">White</option>
           </select>
         </label>
-        <label>Name <input id="build-name" placeholder="pirc" required pattern="[A-Za-z0-9_\-]+"></label>
-        <button type="submit" id="build-go">Build</button>
+        <label>Title <input id="build-name" placeholder="Pirc"></label>
+        <button type="submit" id="build-go" class="primary">Build</button>
+        <div id="build-status" class="status"></div>
       </form>
-      <div id="build-status" class="status"></div>
     </aside>
   </main>
 

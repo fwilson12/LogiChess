@@ -8,6 +8,7 @@ explanations are separate calls the UI makes when it wants them.
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -15,21 +16,25 @@ import chess
 
 from coach import explain as coach_explain
 from coach.store import NoteStore
+from engine.types import Analysis, Line
 from games.positions import record as my_record
 from games.store import GameStore
 from ingest.db import position_key
 from repertoire import Settings
 from sessions import intent, manager, openings
 from sessions.spec import SessionSpec
-from sessions.store import Session, SessionStore
+from sessions.store import Session, SessionPosition, SessionStore
 from themes.features import BY_ID as THEMES
 from themes.features import THEMES as THEME_LIST
 from themes.features import describe
 from themes.features import tags as board_tags
+from themes.index import ThemeIndex, index_mine
+from themes.search import search, vet
 from tree import PositionDB
 
 EXPLORE_DEPTH = 18  # matches the repertoire build, so the eval cache answers
 EXPLORE_LINES = 3
+NOTE_PAUSE = 2.0  # seconds between coach calls when writing a session's notes
 
 
 def _sans(board: chess.Board) -> list[str]:
@@ -38,6 +43,16 @@ def _sans(board: chess.Board) -> list[str]:
     for move in board.move_stack:
         out.append(replay.san(move))
         replay.push(move)
+    return out
+
+
+def _san_to_uci(sans: list[str]) -> list[str]:
+    board = chess.Board()
+    out = []
+    for san in sans:
+        move = board.parse_san(san)
+        out.append(move.uci())
+        board.push(move)
     return out
 
 
@@ -168,6 +183,7 @@ class SessionMixin:
                         "moves": s.spec.moves,
                         "start": s.spec.start_sans(),
                         "preferred": s.spec.preferred,
+                        "preferred_uci": [_san_to_uci(line) for line in s.spec.preferred],
                         "themes": s.spec.themes,
                         "theme_labels": [THEMES[t].label for t in s.spec.themes],
                         "phase": s.spec.phase,
@@ -303,8 +319,169 @@ class SessionMixin:
                 settings=Settings(),
             )
 
-    def _build_theme(self, s: Session, job) -> dict:  # replaced once theme search exists
-        raise ValueError("theme sessions are not available yet")
+    def _build_theme(self, s: Session, job) -> dict:
+        """Search the theme index (the user's games first), vet candidates with
+        the engine, and add the survivors to the session's deck. A rebuild
+        adds up to `size` new positions, skipping ones already in."""
+        spec = s.spec
+        with ThemeIndex(self.themes_path) as index:  # type: ignore[attr-defined]
+            if self.games_path is not None and self.games_path.exists():  # type: ignore[attr-defined]
+                job.message = "indexing your games"
+                with GameStore(self.games_path) as games:  # type: ignore[attr-defined]
+                    index_mine(index, games)
+            with self.sessions() as store:
+                existing = {p.key for p in store.positions(s.id)}
+            job.message = "searching games"
+            candidates = search(
+                index,
+                spec.themes,
+                spec.color,
+                spec.opening,
+                spec.phase,
+                spec.time_classes,
+                exclude=existing,
+                limit=spec.size * 4,
+            )
+            indexed = index.counts()
+        if not candidates:
+            hint = (
+                ""
+                if indexed.get("dump")
+                else " Index some database games first: python -m themes index --dump <file>."
+            )
+            raise ValueError(f"no positions match yet.{hint}")
+        tactic_only = "tactic" in spec.themes
+
+        def tick(checked: int, ok: int) -> None:
+            job.message = f"checked {checked} of {len(candidates)} positions, kept {ok}"
+            with self.sessions() as store:
+                store.update(s.id, message=job.message)
+
+        vetted = vet(
+            self._engine,  # type: ignore[attr-defined]
+            candidates,
+            len(candidates) if tactic_only else spec.size,
+            progress=tick,
+        )
+        if tactic_only:
+            vetted = [v for v in vetted if "tactic" in v.tags][: spec.size]
+        positions, cards = [], []
+        for v in vetted:
+            c = v.candidate
+            board = chess.Board()
+            line = []
+            for uci in c.moves:
+                move = chess.Move.from_uci(uci)
+                line.append(board.san(move))
+                board.push(move)
+            pos_board = chess.Board(c.fen)
+            positions.append(
+                SessionPosition(
+                    session=s.id,
+                    key=c.key,
+                    fen=c.fen,
+                    source=c.source,
+                    game_url=c.url,
+                    line=line,
+                    tags=v.tags,
+                    eval_cp=v.eval_cp,
+                    best=v.best,
+                    accepted=v.accepted,
+                    lines=[ln.to_dict() for ln in v.analysis.lines],
+                    info={**c.info, "shared_plies": c.shared, "ply": c.ply},
+                )
+            )
+            # New cards come out by weight: the user's own games first, then
+            # games that follow the user's lines longest.
+            weight = 2.0 if c.source == "mine" else 1.0 + min(c.shared, 30) / 100
+            best_san = pos_board.san(chess.Move.from_uci(v.best))
+            cards.append((c.key, c.fen, v.best, best_san, line, weight, v.accepted))
+        with self.sessions() as store, self.store() as drill:  # type: ignore[attr-defined]
+            added = store.add_positions(positions)
+            drill.set_cards(s.deck, cards)
+            total = len(store.positions(s.id))
+        mine = sum(1 for p in positions if p.source == "mine")
+        return {
+            "positions": total,
+            "added": added,
+            "from_your_games": mine,
+            "searched": len(candidates),
+        }
+
+    def session_positions(self, sid: str) -> dict:
+        with self.sessions() as store:
+            s = self._session_or_404(store, sid)
+            positions = store.positions(sid)
+        with self.store() as drill:  # type: ignore[attr-defined]
+            misses = drill.misses(s.deck)
+        out = []
+        for p in positions:
+            board = chess.Board(p.fen)
+            out.append(
+                {
+                    "key": str(p.key),
+                    "fen": p.fen,
+                    "source": p.source,
+                    "url": p.game_url,
+                    "info": p.info,
+                    "eval_cp": p.eval_cp,
+                    "best_san": board.san(chess.Move.from_uci(p.best)),
+                    "tags": [
+                        {"id": t, "label": THEMES[t].label, "why": describe(board, t)}
+                        for t in p.tags
+                        if t in THEMES
+                    ],
+                    "missed": misses.get(p.key, (0, 0))[0],
+                    "noted": self._cached_explanation(p.key, "session") is not None,
+                }
+            )
+        return {"positions": out}
+
+    def start_session_notes(self, sid: str):
+        """Precompute coach notes for a theme session's positions, one call at
+        a time with a pause between, since claude_cli shares the Pro limit."""
+        if self.provider_factory is None or self.notes_path is None:  # type: ignore[attr-defined]
+            raise ValueError("no coach configured")
+        with self.sessions() as store:
+            self._session_or_404(store, sid)
+        job = self.Job(id=uuid.uuid4().hex[:12], name=sid)  # type: ignore[attr-defined]
+        self.jobs[job.id] = job  # type: ignore[attr-defined]
+        threading.Thread(target=self._session_notes, args=(job, sid), daemon=True).start()
+        return job
+
+    def _session_notes(self, job, sid: str, pause: float = NOTE_PAUSE) -> None:
+        try:
+            with self.sessions() as store:
+                s = self._session_or_404(store, sid)
+                positions = store.positions(sid)
+            done = failed = 0
+            for i, p in enumerate(positions):
+                job.message = f"writing notes: {i} of {len(positions)}"
+                board = chess.Board(p.fen)
+                facts = coach_explain.PositionFacts(
+                    board=board,
+                    line=p.line[-8:],
+                    start_ply=max(0, len(p.line) - 8),
+                    analysis=Analysis(board.epd(), 0, "stored", [Line(**ln) for ln in p.lines]),
+                    tags=p.tags,
+                    goal=s.spec.summary(),
+                    context=s.context,
+                    answer=p.best,
+                    accepted=p.accepted,
+                )
+                res = self._explain(p.key, "session", facts)
+                if res.get("text"):
+                    done += 1
+                else:
+                    failed += 1
+                if not res.get("cached") and pause:
+                    time.sleep(pause)
+            job.result = {"written": done, "failed": failed}
+            job.message = f"{done} notes ready" + (f", {failed} dropped" if failed else "")
+            job.status = "done"
+        except Exception as e:  # surfaced to the UI
+            job.status = "error"
+            job.message = str(e)
 
     def session_card_info(self, deck: str, key: int) -> dict | None:
         """Where a theme session's position comes from and what it shows."""

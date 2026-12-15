@@ -146,7 +146,9 @@ class Service(SessionMixin):
         sessions_path: Path | None = None,
         games_path: Path | None = None,
         provider_factory=None,
+        themes_path: Path | None = None,
     ) -> None:
+        self.themes_path = themes_path or drill_path.with_name("themes.sqlite")
         # Sessions sit next to the drill file unless told otherwise, so a test
         # with a temporary drill file gets temporary sessions too.
         self.sessions_path = sessions_path or drill_path.with_name("sessions.sqlite")
