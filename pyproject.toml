@@ -11,6 +11,7 @@ dependencies = [
     "chess>=1.10",
     "zstandard>=0.22",
     "python-dotenv>=1.0",
+    "fsrs>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -20,7 +21,7 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["ingest", "tree", "engine", "repertoire"]
+packages = ["ingest", "tree", "engine", "repertoire", "drill"]
 
 [tool.ruff]
 line-length = 100
