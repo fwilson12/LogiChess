@@ -33,12 +33,22 @@ def main(argv: list[str] | None = None) -> None:
 
         return Engine()
 
+    def predictor_factory(db_path: Path | None):
+        from engine.maia import band_rating, open_predictor
+        from tree import PositionDB
+
+        if db_path is None:
+            return None
+        with PositionDB(db_path) as db:
+            return open_predictor(band_rating(db.meta(), db_path))
+
     service = Service(
         db_path=args.db or newest_db(),
         rep_dir=Path("data") / "repertoires",
         drill_path=DRILL_DB,
         engine_factory=engine_factory,
         notes_path=NOTES_DB,
+        predictor_factory=predictor_factory,
     )
     print(f"LogiChess on http://localhost:{args.port}  (db: {service.db_path})")
     uvicorn.run(create_app(service), host="127.0.0.1", port=args.port, log_level="warning")

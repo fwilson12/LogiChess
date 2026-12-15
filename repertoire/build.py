@@ -7,7 +7,8 @@ Rules (CLAUDE.md):
 - Opponent moves: keep every reply played in at least 5% of games (and in at
   least a few games, so thin samples do not explode the tree). With a
   coverage target of N, keep a reply instead when the chance of reaching it
-  from the root is at least 1 in N.
+  from the root is at least 1 in N. Where the database has too few games,
+  a Maia net (if set up) predicts the replies instead.
 - Stop after 8 to 10 of our moves. Lean beats deep at club level.
 """
 
@@ -18,10 +19,11 @@ from typing import Protocol
 
 import chess
 
+from engine.maia import ReplyPredictor
 from engine.trap import trap_value
 from engine.types import Analysis, Line
 from ingest.db import position_key
-from tree import PositionDB
+from tree import MoveStats, PositionDB
 
 
 class Analyzer(Protocol):
@@ -63,6 +65,10 @@ class Settings:
     trap_cap_cp: int = 500
     trap_min_games: int = 3  # replies seen less often are noise, not habits
     trap_max_replies: int = 6
+    # Maia-predicted replies (thin positions) have no game counts, so the
+    # min_reply_games floor cannot stop them. A reach floor does instead:
+    # the coverage target when set, else 1 in maia_coverage games.
+    maia_coverage: int = 300
 
 
 @dataclass
@@ -75,7 +81,7 @@ class RepNode:
     frequency: float | None  # share of games at the parent that chose this move
     eval_cp: int | None = None  # engine eval after our move, our point of view
     trap_cp: float | None = None  # ours: weighted cp the band's replies give away
-    reason: str = ""  # ours: "practical", "engine" or "forced"; theirs: "book"
+    reason: str = ""  # ours: "practical", "engine" or "forced"; theirs: "book" or "maia"
     transposition: bool = False  # position already covered elsewhere in the tree
     children: list[RepNode] = field(default_factory=list)
 
@@ -96,10 +102,17 @@ class Repertoire:
 
 
 class Builder:
-    def __init__(self, db: PositionDB, engine: Analyzer, settings: Settings | None = None):
+    def __init__(
+        self,
+        db: PositionDB,
+        engine: Analyzer,
+        settings: Settings | None = None,
+        predictor: ReplyPredictor | None = None,
+    ):
         self.db = db
         self.engine = engine
         self.s = settings or Settings()
+        self.predictor = predictor
 
     def build(
         self,
@@ -245,6 +258,11 @@ class Builder:
         return frequency >= self.s.min_reply_freq
 
     def _replies(self, board: chess.Board, reach: float) -> list[RepNode]:
+        stats = self.db.moves(board)
+        if self.predictor is not None and (sum(m.games for m in stats) < self.s.min_position_games):
+            predicted = self._predicted(board, reach, {m.uci: m for m in stats})
+            if predicted is not None:
+                return predicted
         return [
             RepNode(
                 uci=m.uci,
@@ -255,6 +273,33 @@ class Builder:
                 frequency=m.frequency,
                 reason="book",
             )
-            for m in self.db.moves(board)
+            for m in stats
             if self.keep_reply(m.frequency, reach) and m.games >= self.s.min_reply_games
         ]
+
+    def _predicted(
+        self, board: chess.Board, reach: float, stats: dict[str, MoveStats]
+    ) -> list[RepNode] | None:
+        """Replies from the Maia net, or None to fall back to the database."""
+        assert self.predictor is not None
+        probs = self.predictor.predict(board)
+        if not probs:
+            return None
+        floor = 1 / (self.s.coverage or self.s.maia_coverage)
+        nodes = []
+        for uci, p in sorted(probs.items(), key=lambda kv: -kv[1]):
+            if not (self.keep_reply(p, reach) and reach * p >= floor - 1e-12):
+                continue
+            st = stats.get(uci)
+            nodes.append(
+                RepNode(
+                    uci=uci,
+                    san=board.san(chess.Move.from_uci(uci)),
+                    ours=False,
+                    games=st.games if st else 0,
+                    score=st.score if st else None,
+                    frequency=p,
+                    reason="maia",
+                )
+            )
+        return nodes

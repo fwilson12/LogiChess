@@ -135,7 +135,12 @@ class Service:
         drill_path: Path,
         engine_factory,
         notes_path: Path | None = None,
+        predictor_factory=None,
     ) -> None:
+        # Called once, lazily, with the position DB path; returns a Maia
+        # predictor or None. Optional, like the engine: browsing needs neither.
+        self._predictor_factory = predictor_factory
+        self._predictor = None
         self.notes_path = notes_path
         self.db_path = db_path
         self.db = PositionDB(db_path) if db_path else None
@@ -236,6 +241,9 @@ class Service:
                 job.message = "analysing positions"
                 if self._engine is None:
                     self._engine = self._engine_factory()
+                if self._predictor_factory is not None:
+                    self._predictor = self._predictor_factory(self.db_path)
+                    self._predictor_factory = None
                 board = chess.Board()
                 sans = []
                 for uci in moves:
@@ -247,7 +255,9 @@ class Service:
                 prefix = sans[: cut + 1]
                 force = [sans] if len(sans) > cut + 1 else []
                 with PositionDB(self.db_path) as db:
-                    rep = Builder(db, self._engine, Settings()).build(job.name, side, prefix, force)
+                    rep = Builder(db, self._engine, Settings(), self._predictor).build(
+                        job.name, side, prefix, force
+                    )
                 save(rep, self.rep_dir)
                 with self.store() as store:
                     added, changed, removed = store.sync(rep)

@@ -8,6 +8,7 @@ from pathlib import Path
 import chess
 
 from engine import Engine
+from engine.maia import band_rating, open_predictor
 from repertoire.build import Builder, Settings
 from repertoire.export import count, save
 from tree import PositionDB
@@ -39,6 +40,9 @@ def main(argv: list[str] | None = None) -> None:
         help="keep opponent replies reached in at least 1 of N games (replaces --min-freq)",
     )
     p.add_argument("--depth", type=int, default=d.depth, help="engine depth")
+    p.add_argument(
+        "--no-maia", action="store_true", help="skip Maia for thin positions even if set up"
+    )
     args = p.parse_args(argv)
 
     settings = Settings(
@@ -51,9 +55,14 @@ def main(argv: list[str] | None = None) -> None:
     )
     color = chess.WHITE if args.color == "white" else chess.BLACK
     with PositionDB(args.db) as db, Engine() as engine:
-        rep = Builder(db, engine, settings).build(
-            args.name, color, args.start.split(), [f.split() for f in args.force]
-        )
+        maia = None if args.no_maia else open_predictor(band_rating(db.meta(), args.db))
+        try:
+            rep = Builder(db, engine, settings, maia).build(
+                args.name, color, args.start.split(), [f.split() for f in args.force]
+            )
+        finally:
+            if maia is not None:
+                maia.close()
     pgn_path, json_path = save(rep, args.out_dir)
     ours, theirs = count(rep)
     print(f"{rep.name}: {ours} of our moves, {theirs} opponent replies")

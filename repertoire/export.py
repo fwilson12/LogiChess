@@ -15,6 +15,8 @@ from repertoire.build import Repertoire, RepNode, Settings
 def _comment(node: RepNode) -> str:
     if node.transposition:
         return "Transposes to a position covered elsewhere."
+    if not node.ours and node.reason == "maia":
+        return f"Maia predicts {node.frequency:.0%} ({node.games} games in the database)"
     if not node.ours:
         return f"{node.frequency:.0%} of games ({node.games})"
     parts = [f"Chosen by {node.reason}"]
