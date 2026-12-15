@@ -48,15 +48,15 @@ vocabulary so the code can act on it without trusting free text:
 ```python
 @dataclass
 class SessionSpec:
-    kind: str                      # "opening" | "theme"
-    color: str                     # "white" | "black": the user's side
-    opening: str | None            # id from sessions/openings.py catalog
-    moves: list[str]               # UCI from the start: the opening's defining line
-    preferred: list[list[str]]     # SAN lines the user wants kept (become forced lines)
-    themes: list[str]              # ids from themes/features.py THEMES
-    phase: str                     # "opening" | "middlegame" | "endgame"
-    time_classes: list[str]        # filter for the user's games
-    size: int                      # target number of positions (theme sessions)
+    kind: str  # "opening" | "theme"
+    color: str  # "white" | "black": the user's side
+    opening: str | None  # id from sessions/openings.py catalog
+    moves: list[str]  # UCI from the start: the opening's defining line
+    preferred: list[list[str]]  # SAN lines the user wants kept (become forced lines)
+    themes: list[str]  # ids from themes/features.py THEMES
+    phase: str  # "opening" | "middlegame" | "endgame"
+    time_classes: list[str]  # filter for the user's games
+    size: int  # target number of positions (theme sessions)
 ```
 
 ### Opening catalog
@@ -76,7 +76,7 @@ drill position "Black to move, facing a kingside pawn storm" has the tag
 
 | Tag                   | Detector (side to move = "us")                                         |
 | --------------------- | ---------------------------------------------------------------------- |
-| `pawn_storm_against`  | our king castled on a wing, 2+ enemy pawns on that wing's files (f/g/h or a/b/c) advanced past their 4th rank... see code for exact ranks |
+| `pawn_storm_against`  | our king castled on a wing; two enemy pawns on that wing's files (f-h or a-c) pushed two squares, one into our half, or one on our 3rd rank |
 | `pawn_storm_for`      | the mirror: we are storming their king                                  |
 | `opposite_castling`   | kings on opposite wings, both off the centre files                     |
 | `closed_center`       | locked pawn chains on d and/or e files (pawns blocking each other)    |

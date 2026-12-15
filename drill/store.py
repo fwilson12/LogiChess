@@ -23,6 +23,8 @@ from repertoire.build import Repertoire, RepNode
 
 DEFAULT_DB = Path("data") / "drill.sqlite"
 DEFAULT_NEW_PER_DAY = 12
+# A card counts as learned once FSRS expects it to stick for this many days.
+LEARNED_DAYS = 21
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS cards (
@@ -40,7 +42,9 @@ CREATE TABLE IF NOT EXISTS cards (
   leak_wrong   INTEGER NOT NULL DEFAULT 0,  -- real games where the user went wrong here
   leak_reached INTEGER NOT NULL DEFAULT 0,  -- real games that reached this position
   source      TEXT    NOT NULL DEFAULT 'rep',  -- 'rep', or 'games': an engine move for
-                                             -- a position the user misplayed off book
+                                             -- a position the user misplayed off book,
+                                             -- or 'session': a theme session position
+  accepted    TEXT,               -- JSON list of other UCI moves that also count as correct
   PRIMARY KEY (rep, key)
 );
 CREATE INDEX IF NOT EXISTS cards_due ON cards (rep, due);
@@ -71,6 +75,7 @@ class DrillCard:
     leak_wrong: int = 0
     leak_reached: int = 0
     source: str = "rep"
+    accepted: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +148,8 @@ class DrillStore:
                     )
             if "source" not in cols:
                 self.conn.execute("ALTER TABLE cards ADD COLUMN source TEXT NOT NULL DEFAULT 'rep'")
+            if "accepted" not in cols:
+                self.conn.execute("ALTER TABLE cards ADD COLUMN accepted TEXT")
 
     def close(self) -> None:
         self.conn.close()
@@ -343,6 +350,7 @@ class DrillStore:
             wrong,
             reached,
             source,
+            accepted,
         ) = row
         return DrillCard(
             rep=rep,
@@ -358,6 +366,7 @@ class DrillStore:
             leak_wrong=wrong,
             leak_reached=reached,
             source=source,
+            accepted=tuple(json.loads(accepted)) if accepted else (),
         )
 
     # -- reviewing -------------------------------------------------------
@@ -376,7 +385,7 @@ class DrillStore:
         card = self.get(rep, key)
         if card is None:
             raise KeyError((rep, key))
-        correct = played_uci == card.uci or self._same_move(card, played_uci)
+        correct = self._same_move(card, played_uci)
         if not correct:
             rating = fsrs.Rating.Again
         else:
@@ -388,13 +397,17 @@ class DrillStore:
 
     @staticmethod
     def _same_move(card: DrillCard, played_uci: str) -> bool:
-        # Castling arrives as king-takes-rook (e1h1) from some board UIs.
+        """The card's move, or one of its accepted alternatives. Castling
+        arrives as king-takes-rook (e1h1) from some board UIs, so compare
+        after parsing."""
+        if played_uci == card.uci or played_uci in card.accepted:
+            return True
         board = chess.Board(card.fen)
         try:
             move = board.parse_uci(played_uci)
         except ValueError:
             return False
-        return move.uci() == card.uci
+        return move.uci() == card.uci or move.uci() in card.accepted
 
     def review(
         self,
@@ -444,3 +457,96 @@ class DrillStore:
             "SELECT COUNT(*) FROM cards WHERE rep = ? AND due IS NOT NULL AND due <= ?",
             (rep, _iso(now + timedelta(days=days))),
         ).fetchone()[0]
+
+    # -- session decks ---------------------------------------------------
+
+    def set_cards(
+        self, deck: str, items: list[tuple[int, str, str, str, list[str], float, list[str]]]
+    ) -> tuple[int, int]:
+        """Cards for a theme session's deck: (key, fen, uci, san, line, weight,
+        accepted). A card whose answer changed is reset to new; existing cards
+        missing from `items` stay (a refill adds, it does not replace).
+        Returns (added, changed)."""
+        added = changed = 0
+        with self.conn:
+            for key, fen, uci, san, line, weight, accepted in items:
+                row = self.conn.execute(
+                    "SELECT uci FROM cards WHERE rep = ? AND key = ?", (deck, key)
+                ).fetchone()
+                acc = json.dumps([u for u in accepted if u != uci])
+                if row is None:
+                    self.conn.execute(
+                        "INSERT INTO cards (rep, key, fen, uci, san, line, weight, ply, "
+                        "source, accepted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'session', ?)",
+                        (deck, key, fen, uci, san, json.dumps(line), weight, len(line), acc),
+                    )
+                    added += 1
+                elif row[0] != uci:
+                    self.conn.execute(
+                        "UPDATE cards SET fen=?, uci=?, san=?, line=?, weight=?, accepted=?, "
+                        "introduced=NULL, fsrs=NULL, due=NULL WHERE rep=? AND key=?",
+                        (fen, uci, san, json.dumps(line), weight, acc, deck, key),
+                    )
+                    changed += 1
+                else:
+                    self.conn.execute(
+                        "UPDATE cards SET accepted=?, weight=? WHERE rep=? AND key=?",
+                        (acc, weight, deck, key),
+                    )
+        return added, changed
+
+    def drop_deck(self, deck: str) -> None:
+        """Remove a deck's cards. Review history is kept, as with sync."""
+        with self.conn:
+            self.conn.execute("DELETE FROM cards WHERE rep = ?", (deck,))
+
+    def cards(self, deck: str) -> list[DrillCard]:
+        rows = self.conn.execute(
+            "SELECT * FROM cards WHERE rep = ? ORDER BY weight DESC, ply", (deck,)
+        ).fetchall()
+        return [self._card(r) for r in rows]
+
+    def progress(self, deck: str, now: datetime | None = None, days: int = 7) -> dict:
+        """How a deck is going: card counts, how many are learned (in review
+        with a stability of at least LEARNED_DAYS), and accuracy over the last
+        `days` days, first try per card per day only, so drilling a miss
+        until it sticks does not inflate the number."""
+        now = now or datetime.now(UTC)
+        counts = self.stats(deck, now)
+        learned = 0
+        for (state,) in self.conn.execute(
+            "SELECT fsrs FROM cards WHERE rep = ? AND fsrs IS NOT NULL", (deck,)
+        ):
+            data = json.loads(state)
+            if data.get("state") == fsrs.State.Review and (data.get("stability") or 0) >= (
+                LEARNED_DAYS
+            ):
+                learned += 1
+        since = _iso(now - timedelta(days=days))
+        first: dict[tuple[int, str], int] = {}
+        reviews = 0
+        for key, rating, at in self.conn.execute(
+            "SELECT key, rating, reviewed_at FROM reviews WHERE rep = ? AND reviewed_at >= ? "
+            "ORDER BY reviewed_at",
+            (deck, since),
+        ):
+            reviews += 1
+            first.setdefault((key, at[:10]), rating)
+        right = sum(1 for r in first.values() if r != fsrs.Rating.Again)
+        return {
+            **counts,
+            "learned": learned,
+            "reviews": reviews,
+            "accuracy": right / len(first) if first else None,
+            "days": days,
+        }
+
+    def misses(self, deck: str) -> dict[int, tuple[int, int]]:
+        """Per card key: (times wrong, times reviewed), over all history."""
+        out: dict[int, tuple[int, int]] = {}
+        for key, wrong, total in self.conn.execute(
+            "SELECT key, SUM(rating = ?), COUNT(*) FROM reviews WHERE rep = ? GROUP BY key",
+            (int(fsrs.Rating.Again), deck),
+        ):
+            out[key] = (wrong or 0, total)
+        return out
