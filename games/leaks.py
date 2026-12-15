@@ -155,7 +155,12 @@ def analyse(rep: Repertoire, games: Iterable[StoredGame]) -> Report:
                 if not entered:
                     entered = True
                     report.entered += 1
-                if move.uci() not in kept:
+                # A reply the tree does not list is still covered when it
+                # transposes into a position the repertoire prepares for.
+                board.push(move)
+                transposes = position_key(board) in ours
+                board.pop()
+                if move.uci() not in kept and not transposes:
                     gap = report.gaps.setdefault(
                         (key, move.uci()), Gap(board.fen(), tuple(line), san)
                     )

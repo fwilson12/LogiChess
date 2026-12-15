@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import chess
 import fsrs
 import httpx
 import pytest
@@ -12,8 +13,9 @@ from drill import DrillStore
 from games.leaks import analyse, format_report
 from games.sources import Fetcher, sync_chesscom, sync_lichess
 from games.store import GameStore, StoredGame
+from repertoire import Repertoire, RepNode, Settings
 
-from .test_drill import DAY0, T0, pirc
+from .test_drill import DAY0, T0, ours, pirc, theirs
 
 ME = "Fletch"
 
@@ -197,3 +199,24 @@ def test_leaks_feed_the_drill_queue(tmp_path: Path) -> None:
     # Rerunning with the same counts does not pull anything forward again.
     assert drill.flag_leaks("pirc", counts, now=later) == 0
     drill.close()
+
+
+def test_unlisted_reply_that_transposes_is_not_a_gap() -> None:
+    # 1.e4 d6 2.d4 Nf6 3.Nf3 g6 ; 2.Nf3 Nf6 3.Nc3 g6. After 2.Nf3 Nf6 the
+    # tree lists only 3.Nc3, but 3.d4 reaches the 2.d4 Nf6 3.Nf3 position.
+    def g6() -> RepNode:
+        return ours("g6", "g7g6")
+
+    tree = [
+        theirs(
+            "d4", "d2d4", 0.6, ours("Nf6", "g8f6", theirs("Nf3", "g1f3", 1.0, ours("g6", "g7g6")))
+        ),
+        theirs(
+            "Nf3", "g1f3", 0.4, ours("Nf6", "g8f6", theirs("Nc3", "b1c3", 1.0, ours("g6", "g7g6")))
+        ),
+    ]
+    rep = Repertoire("t", chess.BLACK, ["e4", "d6"], Settings(), tree)
+    report = analyse(rep, [game("1. e4 d6 2. Nf3 Nf6 3. d4 e5", "tp")])
+    assert report.gaps == {}
+    [leak] = report.ranked_leaks()
+    assert (leak.expected_san, dict(leak.played)) == ("g6", {"e5": 1})
