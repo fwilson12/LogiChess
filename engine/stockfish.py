@@ -47,7 +47,10 @@ class Engine:
             self.cache = cache
         else:
             self.cache = EvalCache(cache)
-        self._engine = chess.engine.SimpleEngine.popen_uci(str(self.path))
+        # python-chess gives an engine 10 s to answer "uci". A cold start on
+        # Windows (antivirus scan, network weights loading) can take longer,
+        # which surfaced in the UI as a failed Explain, so allow more.
+        self._engine = chess.engine.SimpleEngine.popen_uci(str(self.path), timeout=60)
         self.name = self._engine.id.get("name", self.path.stem)
         # Leave one core free so the machine stays usable during long precomputes.
         threads = threads or max(1, (os.cpu_count() or 2) - 1)

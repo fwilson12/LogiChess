@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -32,17 +33,22 @@ class EvalCache:
     def __init__(self, path: str | Path = DEFAULT_CACHE) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(path)
+        # The web server keeps one engine for its lifetime but calls it from
+        # whichever worker thread serves the request (or runs the build), so
+        # the connection must cross threads. The lock keeps it to one at a time.
+        self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.executescript(_SCHEMA)
+        self._lock = threading.Lock()
 
     def close(self) -> None:
         self.conn.close()
 
     def get(self, epd: str, depth: int, multipv: int) -> Analysis | None:
         """Return a cached analysis at least as deep and wide as requested."""
-        row = self.conn.execute(
-            "SELECT depth, multipv, engine, lines FROM evals WHERE epd = ?", (epd,)
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT depth, multipv, engine, lines FROM evals WHERE epd = ?", (epd,)
+            ).fetchone()
         if row is None:
             return None
         cdepth, cmultipv, engine, lines_json = row
@@ -56,6 +62,10 @@ class EvalCache:
 
     def put(self, analysis: Analysis, multipv: int) -> None:
         """Store analysis, unless a deeper and at least as wide entry already exists."""
+        with self._lock:
+            self._put(analysis, multipv)
+
+    def _put(self, analysis: Analysis, multipv: int) -> None:
         existing = self.conn.execute(
             "SELECT depth, multipv FROM evals WHERE epd = ?", (analysis.epd,)
         ).fetchone()

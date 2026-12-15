@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -69,12 +70,24 @@ class PlayStart(BaseModel):
     line: list[str] | None = None  # SAN that led to `fen`, for the coach's context
 
 
+class LinePlayed(BaseModel):
+    mistakes: int = 0
+
+
 class PlayMove(BaseModel):
     uci: str
 
 
 def create_app(service: Service) -> FastAPI:
     app = FastAPI(title="LogiChess", docs_url=None, redoc_url=None)
+
+    @app.exception_handler(Exception)
+    async def unexpected(request: Request, exc: Exception) -> JSONResponse:
+        # Without this an unexpected failure (say, Stockfish timing out on
+        # start) reaches the page as plain "Internal Server Error", which the
+        # front end cannot read as JSON. Say what failed instead.
+        logging.getLogger("web").exception("%s failed", request.url.path)
+        return JSONResponse({"detail": f"{type(exc).__name__}: {exc}"[:300]}, status_code=500)
 
     @app.get("/")
     def index() -> FileResponse:
@@ -240,6 +253,49 @@ def create_app(service: Service) -> FastAPI:
             return service.explain_position(req.moves, req.session)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+
+    # -- course (opening sessions) -------------------------------------------
+
+    @app.get("/api/sessions/{sid}/course")
+    def course(sid: str) -> dict:
+        try:
+            return service.course(sid)
+        except KeyError as e:
+            raise HTTPException(404, f"no session {e}") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/sessions/{sid}/course/{lid}")
+    def course_line(sid: str, lid: str) -> dict:
+        try:
+            return service.course_line(sid, lid)
+        except KeyError as e:
+            raise HTTPException(404, f"not found: {e}") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/sessions/{sid}/course/{lid}/notes")
+    def course_notes(sid: str, lid: str) -> dict:
+        try:
+            return {"job": service.start_line_notes(sid, lid).id}
+        except KeyError as e:
+            raise HTTPException(404, f"not found: {e}") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/sessions/{sid}/course/{lid}/watched")
+    def course_watched(sid: str, lid: str) -> dict:
+        try:
+            return service.line_watched(sid, lid)
+        except KeyError as e:
+            raise HTTPException(404, f"not found: {e}") from e
+
+    @app.post("/api/sessions/{sid}/course/{lid}/played")
+    def course_played(sid: str, lid: str, req: LinePlayed) -> dict:
+        try:
+            return service.line_played(sid, lid, req.mistakes)
+        except KeyError as e:
+            raise HTTPException(404, f"not found: {e}") from e
 
     # -- play-outs ---------------------------------------------------------
 

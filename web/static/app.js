@@ -8,7 +8,14 @@ async function api(path, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const data = await res.json();
+  // Read text first: an error page that is not JSON should still say what went wrong.
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(res.ok ? "The server sent an unreadable answer." : `Server error ${res.status}: ${text.slice(0, 200)}`);
+  }
   if (!res.ok) throw new Error(data.detail || res.statusText);
   return data;
 }
@@ -329,7 +336,8 @@ async function openSession(id, tab = "drill") {
   state.exOrientation = state.session.color;
   showView("session");
   renderSessionHeader();
-  showTab(state.session.status === "ready" ? tab : "notes");
+  const first = tab === "drill" && state.session.kind === "opening" ? "learn" : tab;
+  showTab(state.session.status === "ready" ? first : "notes");
 }
 
 function renderSessionHeader() {
@@ -341,9 +349,12 @@ function renderSessionHeader() {
   const p = s.progress;
   $("#session-counts").textContent = `${p.due} due · ${p.new} new · ${p.learned}/${p.total} learned`;
   const opening = s.kind === "opening";
-  $("#lines-opening").classList.toggle("hidden", !opening);
-  $("#lines-theme").classList.toggle("hidden", opening);
-  document.querySelector('.tabs [data-tab="lines"]').textContent = opening ? "Lines" : "Positions";
+  // Openings are learned as lines (Learn); their Drill tab is the old
+  // position-by-position review. Themes have no lines, so no Learn tab.
+  document.querySelector('.tabs [data-tab="learn"]').classList.toggle("hidden", !opening);
+  document.querySelector('.tabs [data-tab="drill"]').textContent = opening ? "Review" : "Drill";
+  $("#rep-settings").classList.toggle("hidden", !opening);
+  $("#theme-actions").classList.toggle("hidden", opening);
   $("#context").value = s.context;
   $("#archive").textContent = s.archived ? "Restore session" : "Archive session";
   if (s.status === "building") pollSession();
@@ -358,7 +369,7 @@ async function pollSession() {
       await new Promise((r) => setTimeout(r, 2000));
       state.session = await api(`/api/sessions/${encodeURIComponent(state.session.id)}`);
       renderSessionHeader();
-      if (state.session.status === "ready") showTab("drill");
+      if (state.session.status === "ready") showTab(state.session.kind === "opening" ? "learn" : "drill");
     }
   } finally {
     polling = false;
@@ -370,12 +381,14 @@ $("#back-home").addEventListener("click", () => showView("home"));
 function showTab(tab) {
   state.tab = tab;
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  for (const t of ["drill", "model", "explore", "lines", "progress", "notes"]) {
+  for (const t of ["learn", "drill", "model", "explore", "progress", "notes"]) {
     $(`#tab-${t}`).classList.toggle("hidden", t !== tab);
   }
   cg.setAutoShapes([]);
   $("#board-caption").textContent = "";
   state.model = null;
+  if (tab !== "learn") state.learn = null;
+  if (tab === "learn") return loadCourse();
   if (tab === "drill") return loadCard();
   if (tab === "explore") {
     $("#session-explore-slot").append($("#explorer-box"));
@@ -383,8 +396,8 @@ function showTab(tab) {
     return loadExplore();
   }
   idleSessionBoard();
-  if (tab === "lines") return state.session.kind === "opening" ? loadLines() : loadPositions();
   if (tab === "progress") return loadProgress();
+  if (tab === "notes" && state.session.kind === "opening") return loadLines();
 }
 
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -471,37 +484,13 @@ async function loadGaps() {
 
 $("#gaps").addEventListener("toggle", () => { if ($("#gaps").open) loadGaps(); });
 
-// ---------------------------------------------------------------- positions tab (theme)
-
-const SOURCE = { mine: "your game", dump: "database game", db: "database" };
-
-async function loadPositions() {
-  const { positions } = await api(`/api/sessions/${encodeURIComponent(state.session.id)}/positions`);
-  const body = $("#positions-table tbody");
-  body.innerHTML = "";
-  for (const p of positions) {
-    const tr = document.createElement("tr");
-    const who = p.info?.white ? `${p.info.white} vs ${p.info.black}` : "";
-    tr.innerHTML = `<td><div>${esc(p.tags.map((t) => t.label).join(", "))}</div>
-      <div class="muted small">${esc(SOURCE[p.source] ?? p.source)}${who ? ` · ${esc(who)}` : ""}</div></td>
-      <td class="num small">${p.missed ? `${p.missed} missed` : ""}${p.noted ? `<br><span class="muted">note</span>` : ""}</td>`;
-    tr.addEventListener("click", () => {
-      cg.set({ fen: p.fen, orientation: p.fen.includes(" w ") ? "white" : "black", lastMove: undefined, movable: { color: undefined } });
-      $("#board-caption").innerHTML = `${esc(p.best_san)} is the engine's move (${evalText(p.eval_cp ?? 0, null)})` +
-        (p.url ? ` · <a href="${esc(p.url)}" target="_blank" rel="noopener">game</a>` : "");
-    });
-    body.append(tr);
-  }
-  if (!positions.length) body.innerHTML = `<tr><td class="muted">No positions yet.</td></tr>`;
-}
-
 $("#refill").addEventListener("click", async () => {
   const { job } = await api(`/api/sessions/${encodeURIComponent(state.session.id)}/rebuild`, {});
   state.session.status = "building";
   renderSessionHeader();
   try { await waitJob(job); } catch (err) { setStatusEl($("#session-status"), err.message, "bad"); }
   await refreshSession();
-  loadPositions();
+  loadProgress();
 });
 
 $("#notes-go").addEventListener("click", async () => {
@@ -511,7 +500,6 @@ $("#notes-go").addEventListener("click", async () => {
     const { job } = await api(`/api/sessions/${encodeURIComponent(state.session.id)}/notes`, {});
     const j = await waitJob(job, (j) => setStatusEl(el, j.message || "Writing notes..."));
     setStatusEl(el, j.message, "good");
-    loadPositions();
   } catch (err) {
     setStatusEl(el, err.message, "bad");
   } finally {
@@ -699,6 +687,300 @@ function showStats(st, san) {
   el.classList.toggle("hidden", !parts.length);
 }
 
+// ---------------------------------------------------------------- learn (opening courses)
+
+const LINE_STATUS = { new: "new", started: "started", learned: "learned", due: "due for review" };
+
+async function loadCourse(lineId) {
+  const sid = state.session.id;
+  let course;
+  try {
+    course = await api(`/api/sessions/${encodeURIComponent(sid)}/course`);
+  } catch (err) {
+    setStatusEl($("#learn-status"), err.message, "bad");
+    return;
+  }
+  state.course = course;
+  renderCourseList();
+  const id = lineId ?? state.learn?.line?.id ?? course.next ?? course.lines[0]?.id;
+  if (!id) {
+    setStatusEl($("#learn-status"), "This repertoire has no lines yet. Rebuild it from Notes.");
+    return;
+  }
+  const entry = course.lines.find((l) => l.id === id);
+  await openLine(id, entry?.status === "due" || entry?.status === "learned" ? "practice" : "watch");
+}
+
+function renderCourseList() {
+  const c = state.course;
+  $("#learn-all-label").textContent = `All lines: ${c.learned} of ${c.lines.length} learned${c.due ? `, ${c.due} due` : ""}`;
+  const body = $("#learn-lines tbody");
+  body.innerHTML = "";
+  for (const l of c.lines) {
+    const tr = document.createElement("tr");
+    tr.classList.toggle("active", l.id === state.learn?.line?.id);
+    const tail = numbered(l.sans.slice(l.branch, l.branch + 6), l.branch);
+    tr.innerHTML = `<td><span class="dot ${l.status}"></span></td><td><div class="strong"></div><div class="muted small"></div></td><td class="num small muted"></td>`;
+    tr.children[1].children[0].textContent = l.index === 0 ? "Main line" : `${l.name}`;
+    tr.children[1].children[1].textContent = l.index === 0 ? numbered(l.sans.slice(0, 8)) : `${tail}${l.sans.length > l.branch + 6 ? " ..." : ""}`;
+    tr.children[2].textContent = `${l.our_moves} moves`;
+    tr.title = LINE_STATUS[l.status];
+    tr.addEventListener("click", () => openLine(l.id, l.status === "due" ? "practice" : "watch"));
+    body.append(tr);
+  }
+}
+
+async function openLine(id, mode) {
+  const sid = state.session.id;
+  const line = await api(`/api/sessions/${encodeURIComponent(sid)}/course/${id}`);
+  state.learn = { line, i: 0, mode, mistakes: 0, asked: new Set(), token: (state.learn?.token ?? 0) + 1 };
+  renderCourseList();
+  const entry = state.course.lines.find((l) => l.id === id);
+  $("#learn-name").textContent = line.index === 0 ? "Main line" : `Line ${line.index + 1}: ${line.name}`;
+  $("#learn-meta").textContent = `${line.our_moves} of your moves to learn`;
+  if (line.coach === "none" && line.coach_available) startLineNotes();
+  else if (line.coach === "writing") watchLineNotes();
+  else setLineCoachStatus();
+  if (mode === "practice") startPractice(entry?.status === "due" ? "This line is due for review. Play your moves from move 1." : null);
+  else startWatch();
+}
+
+function setLineCoachStatus(text) {
+  const l = state.learn?.line;
+  $("#learn-coach-status").textContent = text ?? (l && !l.coach_available ? "The coach is not set up, so moves show the database and engine facts only." : "");
+}
+
+async function startLineNotes() {
+  const sid = state.session.id;
+  const id = state.learn.line.id;
+  try {
+    const { job } = await api(`/api/sessions/${encodeURIComponent(sid)}/course/${id}/notes`, {});
+    await watchLineNotes(job);
+  } catch (err) {
+    setLineCoachStatus(`Coach: ${err.message}`);
+  }
+}
+
+async function watchLineNotes(job) {
+  const id = state.learn.line.id;
+  setLineCoachStatus("The coach is writing notes for this line (about half a minute). The facts below are from the database and engine.");
+  if (job) {
+    try {
+      await waitJob(job);
+    } catch (err) {
+      if (state.learn?.line.id === id) setLineCoachStatus(`Coach: ${err.message}`);
+      return;
+    }
+  }
+  if (state.learn?.line.id !== id) return;
+  // Fill the notes in without moving the board.
+  const fresh = await api(`/api/sessions/${encodeURIComponent(state.session.id)}/course/${id}`);
+  if (state.learn?.line.id !== id) return;
+  state.learn.line.moves = fresh.moves;
+  state.learn.line.intro = fresh.intro;
+  state.learn.line.coach = fresh.coach;
+  setLineCoachStatus(fresh.coach === "ready" ? "" : undefined);
+  if (state.learn.mode === "watch") renderWatch();
+}
+
+function renderStepper() {
+  const L = state.learn;
+  const el = $("#learn-line");
+  el.innerHTML = "";
+  L.line.moves.forEach((m, i) => {
+    if (m.ply % 2 === 0 || i === 0) {
+      const n = document.createElement("span");
+      n.className = "num";
+      n.textContent = m.ply % 2 === 0 ? `${m.ply / 2 + 1}.` : `${Math.floor(m.ply / 2) + 1}...`;
+      el.append(n);
+    }
+    const s = document.createElement("span");
+    s.className = "san";
+    s.textContent = m.san;
+    const hideFuture = L.mode === "practice";
+    s.classList.toggle("ours", m.ours);
+    s.classList.toggle("current", i === L.i - 1);
+    s.classList.toggle("future", i >= L.i);
+    if (hideFuture && i >= L.i) s.textContent = "?";
+    if (L.mode === "watch") s.addEventListener("click", () => { L.i = i + 1; renderWatch(true); });
+    el.append(s);
+  });
+}
+
+function boardAt(i) {
+  const L = state.learn;
+  const moves = L.line.moves;
+  if (i === 0) return { fen: moves[0].fen, lastMove: undefined, check: false };
+  const m = moves[i - 1];
+  return { fen: m.after, lastMove: [m.uci.slice(0, 2), m.uci.slice(2, 4)], check: m.check };
+}
+
+// Watch: step through the line; every move comes with the coach's note.
+function startWatch() {
+  const L = state.learn;
+  L.mode = "watch";
+  L.i = 0;
+  $("#learn-practice").classList.remove("hidden");
+  $("#learn-watch").classList.add("hidden");
+  $("#learn-on").classList.add("hidden");
+  renderWatch();
+}
+
+function renderWatch(withSound = false) {
+  const L = state.learn;
+  const moves = L.line.moves;
+  const at = boardAt(L.i);
+  cg.set({ ...at, orientation: L.line.orientation, turnColor: at.fen.includes(" w ") ? "white" : "black", movable: { color: undefined, dests: new Map() } });
+  const next = moves[L.i];
+  // Show where the next move goes, green for yours, so the board reads like a book.
+  cg.setAutoShapes(next ? [{ orig: next.uci.slice(0, 2), dest: next.uci.slice(2, 4), brush: next.ours ? "green" : "paleGrey" }] : []);
+  if (withSound && L.i > 0) sound(moves[L.i - 1].check ? "check" : moves[L.i - 1].san.includes("x") ? "capture" : "move");
+  renderStepper();
+  const cur = moves[L.i - 1];
+  if (!cur) {
+    setStatusEl($("#learn-status"), L.line.start ? `Start: ${numbered(L.line.sans.slice(0, L.line.start))}` : "Start position");
+    $("#learn-note").textContent = L.line.intro ?? "Step through the line with Next or the right arrow key. Each move comes with why it is played.";
+    $("#learn-fact").textContent = "";
+  } else {
+    const who = cur.ours ? "Your move" : "Their move";
+    setStatusEl($("#learn-status"), `${who}: ${numbered([cur.san], cur.ply)}`, cur.ours ? "good" : "");
+    $("#learn-note").textContent = cur.note ?? cur.fact ?? "";
+    $("#learn-fact").textContent = cur.note ? cur.fact : "";
+  }
+  $("#learn-prev").disabled = L.i === 0;
+  const end = L.i >= moves.length;
+  $("#learn-next").classList.toggle("hidden", end);
+  if (end) {
+    setStatusEl($("#learn-status"), `End of the line${L.line.transposes ? " (it goes on in another line)" : ""}. Now play it from memory.`, "good");
+    $("#learn-practice").focus();
+    if (!L.watchedSent) {
+      L.watchedSent = true;
+      api(`/api/sessions/${encodeURIComponent(state.session.id)}/course/${L.line.id}/watched`, {}).then((c) => { state.course = c; renderCourseList(); });
+    }
+  }
+}
+
+$("#learn-next").addEventListener("click", () => { state.learn.i += 1; renderWatch(true); });
+$("#learn-prev").addEventListener("click", () => { state.learn.i -= 1; renderWatch(); });
+document.addEventListener("keydown", (e) => {
+  const L = state.learn;
+  if (!L || L.mode !== "watch" || state.tab !== "learn" || state.view !== "session") return;
+  if (e.target.matches?.("input, textarea, select")) return;
+  if (e.key === "ArrowRight" && L.i < L.line.moves.length) { L.i += 1; renderWatch(true); e.preventDefault(); }
+  if (e.key === "ArrowLeft" && L.i > 0) { L.i -= 1; renderWatch(); e.preventDefault(); }
+});
+
+// Practice: play the line from move 1. The opponent's moves play themselves;
+// each of yours is checked, and the first try goes to the drill deck (FSRS).
+function startPractice(message) {
+  const L = state.learn;
+  L.mode = "practice";
+  L.i = 0;
+  L.mistakes = 0;
+  L.asked = new Set();
+  L.token += 1;
+  $("#learn-practice").classList.add("hidden");
+  $("#learn-watch").classList.remove("hidden");
+  $("#learn-on").classList.add("hidden");
+  $("#learn-next").classList.add("hidden");
+  $("#learn-prev").classList.add("hidden");
+  $("#learn-note").textContent = message ?? "Play your moves from memory. The opponent's replies come by themselves.";
+  $("#learn-fact").textContent = "";
+  cg.setAutoShapes([]);
+  practiceStep();
+}
+
+function practiceStep() {
+  const L = state.learn;
+  const moves = L.line.moves;
+  const token = L.token;
+  const at = boardAt(L.i);
+  renderStepper();
+  if (L.i >= moves.length) return practiceDone();
+  const m = moves[L.i];
+  if (!m.ours) {
+    cg.set({ ...boardAt(L.i), orientation: L.line.orientation, movable: { color: undefined } });
+    setTimeout(() => {
+      if (state.learn?.token !== token) return;
+      L.i += 1;
+      cg.move(m.uci.slice(0, 2), m.uci.slice(2, 4));
+      sound(m.check ? "check" : m.san.includes("x") ? "capture" : "move");
+      practiceStep();
+    }, L.i === 0 ? 300 : 450);
+    return;
+  }
+  const turn = at.fen.includes(" w ") ? "white" : "black";
+  cg.set({
+    ...at,
+    orientation: L.line.orientation,
+    turnColor: turn,
+    movable: { color: turn, dests: toDests(m.dests ?? {}), events: { after: onLearnMove } },
+  });
+  setStatusEl($("#learn-status"), `Your move (${numbered(["?"], m.ply).replace("?", "")})`);
+}
+
+async function onLearnMove(orig, dest, meta) {
+  const L = state.learn;
+  const m = L.line.moves[L.i];
+  const uci = withPromotion(m.fen, orig, dest);
+  sound(meta.captured ? "capture" : "move");
+  cg.set({ movable: { color: undefined } });
+  const right = uci === m.uci || (uci.slice(0, 4) === m.uci.slice(0, 4) && m.uci.length === 4);
+  const first = !L.asked.has(L.i);
+  L.asked.add(L.i);
+  if (first && m.reason !== "start") {
+    // The deck's card for this position: FSRS schedules the review.
+    api(`/api/drill/${encodeURIComponent(L.line.deck)}/answer`, { key: m.key, uci, ms: null }).catch(() => {});
+  }
+  if (right) {
+    if (!first || L.wrongHere) {
+      L.wrongHere = false;
+    }
+    setStatusEl($("#learn-status"), `${numbered([m.san], m.ply)} is right.`, "good");
+    $("#learn-note").textContent = m.note ?? m.fact ?? "";
+    $("#learn-fact").textContent = m.note ? m.fact : "";
+    L.i += 1;
+    setTimeout(practiceStep, 250);
+    return;
+  }
+  L.mistakes += first ? 1 : 0;
+  sound("error");
+  setStatusEl($("#learn-status"), `Not this one. The line plays ${numbered([m.san], m.ply)}. Play it to go on.`, "bad");
+  $("#learn-note").textContent = m.note ?? m.fact ?? "";
+  $("#learn-fact").textContent = m.note ? m.fact : "";
+  const turn = m.fen.includes(" w ") ? "white" : "black";
+  cg.set({ ...boardAt(L.i), turnColor: turn, movable: { color: turn, dests: toDests(m.dests ?? {}), events: { after: onLearnMove } } });
+  cg.setAutoShapes([{ orig: m.uci.slice(0, 2), dest: m.uci.slice(2, 4), brush: "green" }]);
+}
+
+async function practiceDone() {
+  const L = state.learn;
+  cg.setAutoShapes([]);
+  sound("done");
+  const clean = L.mistakes === 0;
+  setStatusEl($("#learn-status"), clean ? "Played it all from memory. Line learned." : `Done, with ${L.mistakes} slip${L.mistakes > 1 ? "s" : ""}. Play it again until it is clean.`, clean ? "good" : "");
+  $("#learn-note").textContent = L.line.intro ?? "";
+  $("#learn-fact").textContent = "";
+  state.course = await api(`/api/sessions/${encodeURIComponent(state.session.id)}/course/${L.line.id}/played`, { mistakes: L.mistakes });
+  renderCourseList();
+  $("#learn-practice").textContent = clean ? "Play it again" : "Try again";
+  $("#learn-practice").classList.remove("hidden");
+  const next = state.course.next && state.course.next !== L.line.id;
+  $("#learn-on").classList.toggle("hidden", !next);
+  if (next) {
+    const n = state.course.lines.find((l) => l.id === state.course.next);
+    $("#learn-on").textContent = n.status === "due" ? "Next: review a due line" : `Next line: ${n.name}`;
+    if (clean) $("#learn-on").focus();
+  }
+}
+
+$("#learn-practice").addEventListener("click", () => { $("#learn-practice").textContent = "Play it from memory"; startPractice(); });
+$("#learn-watch").addEventListener("click", () => startWatch());
+$("#learn-on").addEventListener("click", () => {
+  const n = state.course.lines.find((l) => l.id === state.course.next);
+  openLine(n.id, n.status === "due" ? "practice" : "watch");
+});
+
 // ---------------------------------------------------------------- model game
 
 function setModelStatus(text, cls = "") {
@@ -881,14 +1163,36 @@ async function loadExplore() {
       div.addEventListener("click", () => { state.exMoves.push(l.uci); loadExplore(); });
       el.append(div);
     }
-    if (eng.lines[0]) {
-      const u = eng.lines[0].uci;
-      cg.setAutoShapes([{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: "paleBlue" }]);
-    }
+    cg.setAutoShapes(engineArrows(eng.lines, pos.turn));
     if (!eng.lines.length) el.textContent = "Game over.";
   } catch (err) {
     if (token === exToken) $("#ex-engine").textContent = err.message;
   }
+}
+
+// Lichess-style engine arrows: one per line, the best one thickest. Width
+// falls with the eval gap to the best move, measured in winning chances so
+// that 50 cp matters more at equality than when one side is already winning.
+function winChance(cp, mate) {
+  if (mate !== null && mate !== undefined) return mate > 0 ? 1 : -1;
+  return 2 / (1 + Math.exp(-0.00368208 * cp)) - 1;
+}
+
+function engineArrows(lines, turn) {
+  if (!lines?.length) return [];
+  // Lines come with evals from White's side; compare them for the side to move.
+  const sign = turn === "white" ? 1 : -1;
+  const best = sign * winChance(lines[0].cp, lines[0].mate);
+  return lines.map((l, i) => {
+    const gap = Math.max(0, best - sign * winChance(l.cp, l.mate));
+    const width = Math.max(2, Math.round(15 * (1 - gap * 2.5)));
+    return {
+      orig: l.uci.slice(0, 2),
+      dest: l.uci.slice(2, 4),
+      brush: i === 0 ? "paleBlue" : "paleGrey",
+      modifiers: { lineWidth: width },
+    };
+  }).reverse(); // draw the best arrow last, on top
 }
 
 function onExploreMove(orig, dest, meta) {

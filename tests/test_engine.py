@@ -133,3 +133,26 @@ def test_trap_value_scores_mate_reply() -> None:
     fake = ScriptedEvals({"f3 e5 g4": 99_000})
     losses = reply_losses(fake, board, ["d8h4", "a7a6"], 12, 500)
     assert losses == {"d8h4": 0, "a7a6": 500}
+
+
+def test_cache_works_across_threads(tmp_path) -> None:
+    # The web server creates the engine in one worker thread and uses it from others.
+    import threading
+
+    from engine.cache import EvalCache
+    from engine.types import Analysis, Line
+
+    cache = EvalCache(tmp_path / "c.sqlite")
+    errors: list[Exception] = []
+
+    def work() -> None:
+        try:
+            cache.put(Analysis(epd="x", depth=5, engine="t", lines=[Line(pv=["e2e4"], cp=10)]), 1)
+            assert cache.get("x", 5, 1) is not None
+        except Exception as e:  # collected for the main thread
+            errors.append(e)
+
+    t = threading.Thread(target=work)
+    t.start()
+    t.join()
+    assert not errors
