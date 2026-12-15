@@ -69,7 +69,9 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 def connect_readonly(path: str | Path) -> sqlite3.Connection:
     uri = Path(path).resolve().as_uri() + "?mode=ro"
-    return sqlite3.connect(uri, uri=True)
+    # Read-only, so sharing it across a web server's worker threads is safe
+    # (Python's sqlite3 module is built in serialized mode).
+    return sqlite3.connect(uri, uri=True, check_same_thread=False)
 
 
 def get_meta(conn: sqlite3.Connection, name: str) -> str | None:

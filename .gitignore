@@ -232,3 +232,6 @@ data/
 *.sqlite-wal
 *.sqlite-shm
 *.pgn.zst
+
+# Front-end packages (npm install --prefix web)
+node_modules/

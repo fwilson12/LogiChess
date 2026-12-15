@@ -1,0 +1,8 @@
+{
+  "name": "logichess-web",
+  "private": true,
+  "description": "Front-end assets for the drill UI. Served as-is, no build step.",
+  "dependencies": {
+    "chessground": "^9.2.1"
+  }
+}
