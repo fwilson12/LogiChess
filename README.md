@@ -40,6 +40,14 @@ Put your usernames in `.env` once (`LICHESS_USERNAME=...`, `CHESSCOM_USERNAME=..
 
 `fetch` caches games in `data/games.sqlite` and only asks for new ones on later runs (`--months` sets how far back the first run goes, default 12). `leaks` shows where your games left the repertoire, counted across games, and the opponent replies it does not cover. `--apply` pushes those positions to the front of the drill queue, where the card says how often you went wrong there.
 
+## Coach notes
+
+```powershell
+.venv\Scripts\python -m coach.precompute --repertoire pirc
+```
+
+Writes a short explanation for each branch point of the repertoire into `data/coach.sqlite`, using your signed-in `claude` CLI (`COACH_PROVIDER=claude_cli`, the default; set `COACH_MODEL=sonnet` to spend less of your plan). Every move a note mentions is checked against the given lines and legal moves; a note that names anything else is regenerated once, then dropped. Reruns skip notes whose prompt has not changed. The drill shows a note after you answer that position. `--dry-run` prints the first prompt without calling the model.
+
 ## Tests and lint
 
 ```powershell

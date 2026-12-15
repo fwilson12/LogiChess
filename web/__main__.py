@@ -8,6 +8,7 @@ from pathlib import Path
 
 import uvicorn
 
+from coach.store import DEFAULT_DB as NOTES_DB
 from drill.store import DEFAULT_DB as DRILL_DB
 from web.server import CHESSGROUND, create_app
 from web.service import Service
@@ -37,6 +38,7 @@ def main(argv: list[str] | None = None) -> None:
         rep_dir=Path("data") / "repertoires",
         drill_path=DRILL_DB,
         engine_factory=engine_factory,
+        notes_path=NOTES_DB,
     )
     print(f"LogiChess on http://localhost:{args.port}  (db: {service.db_path})")
     uvicorn.run(create_app(service), host="127.0.0.1", port=args.port, log_level="warning")

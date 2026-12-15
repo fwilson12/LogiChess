@@ -177,6 +177,7 @@ function setStatus(text, cls = "") {
 
 async function loadCard() {
   $("#continue").classList.add("hidden");
+  $("#note").classList.add("hidden");
   cg.setAutoShapes([]);
   if (!state.rep) {
     $("#drill-empty").textContent = "No repertoires yet. Build one under New opening.";

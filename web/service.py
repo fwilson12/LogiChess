@@ -14,6 +14,7 @@ from pathlib import Path
 
 import chess
 
+from coach.store import NoteStore
 from drill import DrillCard, DrillStore
 from repertoire import Builder, Settings, count, load, save
 from repertoire.build import Analyzer
@@ -131,7 +132,9 @@ class Service:
         rep_dir: Path,
         drill_path: Path,
         engine_factory,
+        notes_path: Path | None = None,
     ) -> None:
+        self.notes_path = notes_path
         self.db_path = db_path
         self.db = PositionDB(db_path) if db_path else None
         self.rep_dir = rep_dir
@@ -255,4 +258,14 @@ class Service:
                     "dest": chess.square_name(move.to_square),
                 },
                 "due": card.due.isoformat() if card.due else None,
+                "note": self.note(card.key, card.uci),
             }
+
+    def note(self, key: int, uci: str) -> str | None:
+        """The coach's note for this position, shown after the user answers.
+        Read straight from the notes table: no LLM at drill time."""
+        if not self.notes_path or not self.notes_path.exists():
+            return None
+        with NoteStore(self.notes_path, readonly=True) as notes:
+            found = notes.get(key, uci)
+        return found.text if found else None
