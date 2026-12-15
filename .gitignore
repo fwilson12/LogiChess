@@ -235,3 +235,4 @@ data/
 
 # Front-end packages (npm install --prefix web)
 node_modules/
+web/sounds/

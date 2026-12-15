@@ -13,12 +13,40 @@ async function api(path, body) {
   return data;
 }
 
-// Sounds are synthesized rather than shipped as files: a short filtered
+// Lichess's own sounds when `python -m web.fetch_sounds` has been run (they
+// are not committed, see that script). Otherwise synthesize: a short filtered
 // noise burst reads as a piece landing, a low tone as a miss.
-const audio = { ctx: null };
+const SAMPLE_FILES = { move: "Move", capture: "Capture", error: "Error" };
+const audio = { ctx: null, samples: {}, loading: null };
+
+function loadSamples() {
+  audio.loading ??= Promise.all(Object.entries(SAMPLE_FILES).map(async ([kind, name]) => {
+    try {
+      const res = await fetch(`/sounds/${name}.mp3`);
+      if (!res.ok) return;
+      audio.samples[kind] = await audio.ctx.decodeAudioData(await res.arrayBuffer());
+    } catch {
+      // Missing or undecodable: keep the synthesized fallback for this kind.
+    }
+  }));
+}
+
+// Decoding works on a suspended context, so samples load at page start and
+// the context is resumed on the first sound (which follows a user gesture).
+audio.ctx = new AudioContext();
+loadSamples();
+
 function sound(kind) {
-  audio.ctx ??= new AudioContext();
   const ctx = audio.ctx;
+  if (ctx.state === "suspended") ctx.resume();
+  const sample = audio.samples[kind];
+  if (sample) {
+    const src = ctx.createBufferSource();
+    src.buffer = sample;
+    src.connect(ctx.destination);
+    src.start();
+    return;
+  }
   const t = ctx.currentTime;
   const gain = ctx.createGain();
   gain.connect(ctx.destination);

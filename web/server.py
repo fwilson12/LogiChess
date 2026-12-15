@@ -13,6 +13,7 @@ from web.service import Service
 
 HERE = Path(__file__).parent
 CHESSGROUND = HERE / "node_modules" / "chessground"
+SOUNDS = HERE / "sounds"
 
 
 class BuildRequest(BaseModel):
@@ -74,4 +75,6 @@ def create_app(service: Service) -> FastAPI:
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     if CHESSGROUND.exists():
         app.mount("/vendor/chessground", StaticFiles(directory=CHESSGROUND), name="cg")
+    if SOUNDS.exists():
+        app.mount("/sounds", StaticFiles(directory=SOUNDS), name="sounds")
     return app
