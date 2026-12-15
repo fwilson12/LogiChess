@@ -275,6 +275,11 @@ async function onDrillMove(orig, dest, meta) {
     ms,
   });
   showStats(res.stats, res.expected.san);
+  if (res.note) {
+    // A note is worth reading, so a correct answer waits for Continue.
+    $("#note").textContent = res.note;
+    $("#note").classList.remove("hidden");
+  }
   if (res.correct && res.line_end) {
     // End of the line: let the user follow it into a real game, or move on.
     setStatus(`Correct: ${res.expected.san}. That is the end of this line.`, "good");
@@ -284,7 +289,12 @@ async function onDrillMove(orig, dest, meta) {
     $("#model-go").focus();
   } else if (res.correct) {
     setStatus(`Correct: ${res.expected.san}`, "good");
-    setTimeout(loadCard, 700);
+    if (res.note) {
+      $("#continue").classList.remove("hidden");
+      $("#continue").focus();
+    } else {
+      setTimeout(loadCard, 700);
+    }
   } else {
     sound("error");
     setStatus(`The repertoire plays ${res.expected.san}.`, "bad");
