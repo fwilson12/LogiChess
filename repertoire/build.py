@@ -2,7 +2,8 @@
 
 Rules (CLAUDE.md):
 - Our moves: the best practical score among moves within ~0.3 pawns of the
-  engine's best. Below 50 games in the position, trust the engine instead.
+  engine's best, with trap value (how much the band's replies give away)
+  breaking near-ties. Below 50 games in the position, trust the engine.
 - Opponent moves: keep every reply played in at least 5% of games (and in at
   least a few games, so thin samples do not explode the tree). With a
   coverage target of N, keep a reply instead when the chance of reaching it
@@ -17,6 +18,7 @@ from typing import Protocol
 
 import chess
 
+from engine.trap import trap_value
 from engine.types import Analysis, Line
 from ingest.db import position_key
 from tree import PositionDB
@@ -49,6 +51,18 @@ class Settings:
     coverage: int | None = None
     depth: int = 18
     multipv: int = 5
+    # Trap value (engine/trap.py). Practical scores closer than score_tie are
+    # a tie: DB scores carry several points of sampling noise even at a few
+    # hundred games, so a 0.5-point edge is no real preference, and the move
+    # whose common replies are mistakes is the better practical choice.
+    score_tie: float = 0.01
+    # "frequency": expected centipawns given away per game (default).
+    # "uniform": every scored reply counts the same. See trap_value.
+    trap_weighting: str = "frequency"
+    trap_depth: int = 12  # shallower than `depth`: one search per reply adds up. 0 disables.
+    trap_cap_cp: int = 500
+    trap_min_games: int = 3  # replies seen less often are noise, not habits
+    trap_max_replies: int = 6
 
 
 @dataclass
@@ -60,6 +74,7 @@ class RepNode:
     score: float | None  # DB score for the side that played the move
     frequency: float | None  # share of games at the parent that chose this move
     eval_cp: int | None = None  # engine eval after our move, our point of view
+    trap_cp: float | None = None  # ours: weighted cp the band's replies give away
     reason: str = ""  # ours: "practical", "engine" or "forced"; theirs: "book"
     transposition: bool = False  # position already covered elsewhere in the tree
     children: list[RepNode] = field(default_factory=list)
@@ -98,6 +113,7 @@ class Builder:
         Pirc a Pirc. Matched by position, so they also apply after transpositions.
         """
         self._forced: dict[int, str] = {}
+        self._traps: dict[tuple[int, str], float | None] = {}
         for line in force or []:
             b = chess.Board()
             for san in line:
@@ -168,9 +184,15 @@ class Builder:
                 if line.move in stats and stats[line.move].games >= self.s.min_move_games
             ]
             if practical:
-                # max() keeps the first of equal scores, and lines are in engine
-                # order, so ties go to the engine's preference.
-                pick = max(practical, key=lambda line: stats[line.move].score)
+                top = max(stats[line.move].score for line in practical)
+                tied = [ln for ln in practical if stats[ln.move].score >= top - self.s.score_tie]
+                if len(tied) > 1:
+                    traps = {ln.move: self._trap(board, ln.move) for ln in tied}
+                    # max() keeps the first of equals, and lines are in engine
+                    # order, so a full tie still goes to the engine's preference.
+                    pick = max(tied, key=lambda ln: traps[ln.move] or 0.0)
+                else:
+                    pick = tied[0]
                 reason = "practical"
 
         move = chess.Move.from_uci(pick.move)
@@ -183,8 +205,37 @@ class Builder:
             score=st.score if st else None,
             frequency=st.frequency if st else None,
             eval_cp=None if reason == "forced" and match is None else pick.cp,
+            trap_cp=self._trap(board, pick.move),
             reason=reason,
         )
+
+    def _trap(self, board: chess.Board, uci: str) -> float | None:
+        if not self.s.trap_depth:
+            return None
+        key = (position_key(board), uci)
+        if key in self._traps:
+            return self._traps[key]
+        board.push_uci(uci)
+        replies = [
+            (m.uci, m.frequency)
+            for m in self.db.moves(board)[: self.s.trap_max_replies]
+            if m.games >= self.s.trap_min_games
+        ]
+        value = (
+            trap_value(
+                self.engine,
+                board,
+                replies,
+                self.s.trap_depth,
+                self.s.trap_cap_cp,
+                self.s.trap_weighting,
+            )
+            if replies
+            else None
+        )
+        board.pop()
+        self._traps[key] = None if value is None else round(value, 1)
+        return self._traps[key]
 
     def keep_reply(self, frequency: float, reach: float) -> bool:
         """The frequency rule alone; the caller applies the game-count floor."""

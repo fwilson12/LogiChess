@@ -16,7 +16,8 @@ import chess
 
 from coach.store import NoteStore
 from drill import DrillCard, DrillStore
-from repertoire import Builder, Repertoire, Settings, count, load, save
+from ingest.db import position_key
+from repertoire import Builder, Repertoire, RepNode, Settings, count, load, save
 from repertoire.build import Analyzer
 from repertoire.gaps import GAP_MIN_GAMES, find_gaps, format_line
 from tree import PositionDB
@@ -146,6 +147,7 @@ class Service:
         # a second concurrent build would only slow both down.
         self._build_lock = threading.Lock()
         self.jobs: dict[str, Job] = {}
+        self._node_cache: dict[str, tuple[tuple[Path, int], dict[int, RepNode]]] = {}
         self.sync_all()
 
     def sync_all(self) -> None:
@@ -287,7 +289,48 @@ class Service:
                 },
                 "due": card.due.isoformat() if card.due else None,
                 "note": self.note(card.key, card.uci),
+                "stats": self.move_stats(rep, card.key),
             }
+
+    def our_nodes(self, rep: str) -> dict[int, RepNode]:
+        """Our repertoire moves by the key of the position they are played
+        from. Cached per file modification time, since answers come quickly."""
+        try:
+            path = next(p for p in self.rep_dir.glob("*.json") if p.stem == rep)
+        except StopIteration:
+            return {}
+        stamp = (path, path.stat().st_mtime_ns)
+        cached = self._node_cache.get(rep)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        r = load(path)
+        board = r.root_board()
+        nodes: dict[int, RepNode] = {}
+
+        def walk(children: list[RepNode]) -> None:
+            for node in children:
+                if node.ours:
+                    nodes.setdefault(position_key(board), node)
+                board.push_uci(node.uci)
+                walk(node.children)
+                board.pop()
+
+        walk(r.children)
+        self._node_cache[rep] = (stamp, nodes)
+        return nodes
+
+    def move_stats(self, rep: str, key: int) -> dict | None:
+        """Why the repertoire plays its move here: DB score, eval, trap value."""
+        node = self.our_nodes(rep).get(key)
+        if node is None:
+            return None
+        return {
+            "reason": node.reason,
+            "games": node.games,
+            "score": node.score,
+            "eval_cp": node.eval_cp,
+            "trap_cp": node.trap_cp,
+        }
 
     def note(self, key: int, uci: str) -> str | None:
         """The coach's note for this position, shown after the user answers.

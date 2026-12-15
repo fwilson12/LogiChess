@@ -271,6 +271,7 @@ async function onDrillMove(orig, dest, meta) {
     uci: withPromotion(card.fen, orig, dest),
     ms,
   });
+  showStats(res.stats, res.expected.san);
   if (res.correct) {
     setStatus(`Correct: ${res.expected.san}`, "good");
     setTimeout(loadCard, 700);
@@ -285,6 +286,23 @@ async function onDrillMove(orig, dest, meta) {
 }
 
 $("#continue").addEventListener("click", loadCard);
+
+// Why the repertoire plays this move, in the explorer's terms.
+// Left up while the next card loads, labelled with the move it is about.
+function showStats(st, san) {
+  const el = $("#move-stats");
+  if (!st) {
+    el.classList.add("hidden");
+    return;
+  }
+  const parts = [];
+  if (st.games) parts.push(`scores ${Math.round(st.score * 100)}% in ${st.games.toLocaleString()} games`);
+  if (st.eval_cp !== null) parts.push(`eval ${st.eval_cp >= 0 ? "+" : ""}${(st.eval_cp / 100).toFixed(2)}`);
+  if (st.trap_cp !== null) parts.push(`trap ${Math.round(st.trap_cp)} cp`);
+  el.textContent = `${san}: ${parts.join(" · ")}`;
+  el.title = "trap: centipawns the usual replies at this rating give away, on average";
+  el.classList.toggle("hidden", !parts.length);
+}
 
 // ---------------------------------------------------------------- build
 

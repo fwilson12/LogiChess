@@ -22,6 +22,8 @@ def _comment(node: RepNode) -> str:
         parts.append(f"eval {node.eval_cp / 100:+.2f}")
     if node.games:
         parts.append(f"scores {node.score:.0%} in {node.games} games")
+    if node.trap_cp is not None:
+        parts.append(f"trap {node.trap_cp:.0f}cp")
     return ", ".join(parts)
 
 

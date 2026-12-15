@@ -116,3 +116,18 @@ def wait_for(client: TestClient, job: str) -> dict:
             return j
         time.sleep(0.05)
     raise AssertionError("build did not finish")
+
+
+def test_answer_includes_move_stats(client: TestClient) -> None:
+    r = client.post(
+        "/api/build", json={"name": "pirc", "color": "black", "moves": ["e2e4", "d7d6"]}
+    )
+    wait_for(client, r.json()["job"])
+    card = client.get("/api/drill/pirc/next").json()["card"]
+    res = client.post(
+        "/api/drill/pirc/answer", json={"key": card["key"], "uci": card_answer(client, card)}
+    ).json()
+    assert res["correct"]
+    st = res["stats"]
+    assert set(st) == {"reason", "games", "score", "eval_cp", "trap_cp"}
+    assert st["reason"] in {"practical", "engine", "forced"}

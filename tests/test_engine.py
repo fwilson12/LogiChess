@@ -77,3 +77,59 @@ def test_game_over_position(tmp_path: Path) -> None:
     board = chess.Board("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")  # stalemate
     with Engine(cache=tmp_path / "c.sqlite", threads=1) as eng:
         assert eng.analyse(board, depth=5).lines == []
+
+
+class ScriptedEvals:
+    """Fake analyzer: a fixed eval (side to move) per position, 0 elsewhere."""
+
+    def __init__(self, evals: dict[str, int]) -> None:
+        self.evals = {}
+        for sans, cp in evals.items():
+            b = chess.Board()
+            for san in sans.split():
+                b.push_san(san)
+            self.evals[b.epd()] = cp
+
+    def analyse(self, board: chess.Board, depth: int = 12, multipv: int = 1) -> Analysis:
+        move = next(iter(board.legal_moves)).uci()
+        cp = self.evals.get(board.epd(), 0)
+        return Analysis(board.epd(), depth, "fake", [Line(pv=[move], cp=cp)])
+
+
+def test_trap_value_weightings() -> None:
+    from engine.trap import reply_losses, trap_value
+
+    # After 1.e4 Black's best is -30 for Black. e5 keeps it, c5 drops 10cp,
+    # f6 drops 170cp.
+    fake = ScriptedEvals({"e4": -30, "e4 e5": 30, "e4 c5": 40, "e4 f6": 200})
+    board = chess.Board()
+    board.push_san("e4")
+    replies = [("e7e5", 0.6), ("c7c5", 0.3), ("f7f6", 0.1)]
+    assert reply_losses(fake, board, [u for u, _ in replies], 12, 500) == {
+        "e7e5": 0,
+        "c7c5": 10,
+        "f7f6": 170,
+    }
+    assert trap_value(fake, board, replies, 12, 500) == pytest.approx(20)
+    assert trap_value(fake, board, replies, 12, 500, "uniform") == pytest.approx(60)
+    # The cap limits what one blunder can contribute.
+    assert trap_value(fake, board, replies, 12, 100) == pytest.approx(13)
+    # Frequencies are normalised over the replies scored.
+    assert trap_value(fake, board, [("f7f6", 0.05)], 12, 500) == pytest.approx(170)
+    assert trap_value(fake, board, [], 12, 500) is None
+    with pytest.raises(ValueError):
+        trap_value(fake, board, replies, 12, 500, "bogus")
+    assert board.move_stack == [chess.Move.from_uci("e2e4")], "board is restored"
+
+
+def test_trap_value_scores_mate_reply() -> None:
+    from engine.trap import reply_losses
+
+    # Fool's mate: after 1.f3 e5 2.g4, Qh4# is Black's best, so it loses
+    # nothing, while a quiet reply throws the mate away (capped).
+    board = chess.Board()
+    for san in "f3 e5 g4".split():
+        board.push_san(san)
+    fake = ScriptedEvals({"f3 e5 g4": 99_000})
+    losses = reply_losses(fake, board, ["d8h4", "a7a6"], 12, 500)
+    assert losses == {"d8h4": 0, "a7a6": 500}

@@ -259,3 +259,57 @@ def test_gaps_report_depth_cutoffs(tmp_path: Path) -> None:
     found = [(g.sans[-1], g.kind, g.games) for g in gaps]
     assert found == [("d4", "depth", 20), ("Nf3", "depth", 5)]
     assert gaps[0].reach == pytest.approx(0.8)
+
+
+# White repertoire, two first moves that both score 50% over 30 games each.
+# After 1.d4, 10 of 30 Black players answer 1...f5, which drops 85cp.
+TRAP_SPEC = [
+    ("e4 e5", "1-0", 10),
+    ("e4 e5", "0-1", 10),
+    ("e4 c5", "1-0", 5),
+    ("e4 c5", "0-1", 5),
+    ("d4 d5", "1-0", 10),
+    ("d4 d5", "0-1", 10),
+    ("d4 f5", "1-0", 5),
+    ("d4 f5", "0-1", 5),
+]
+TRAP_SCRIPT = {
+    "": [("e4", 20), ("d4", 15)],
+    "e4": [("e5", -20)],
+    "d4": [("d5", -15)],
+    "d4 f5": [("e4", 100)],
+}
+
+
+def test_trap_value_breaks_ties(tmp_path: Path) -> None:
+    with make_db(tmp_path, TRAP_SPEC) as db:
+        rep = Builder(db, FakeEngine(TRAP_SCRIPT), Settings(max_our_moves=1)).build(
+            "x", chess.WHITE, []
+        )
+        [ours] = rep.children
+        assert (ours.san, ours.reason) == ("d4", "practical")
+        assert ours.trap_cp == pytest.approx(85 / 3, abs=0.1)
+        assert "trap 28cp" in to_pgn(rep)
+
+        # With trap value off, the tie goes to the engine's order.
+        rep = Builder(db, FakeEngine(TRAP_SCRIPT), Settings(max_our_moves=1, trap_depth=0)).build(
+            "x", chess.WHITE, []
+        )
+        assert (rep.children[0].san, rep.children[0].trap_cp) == ("e4", None)
+
+        # Uniform: the two replies count the same, one of them losing 85cp.
+        rep = Builder(
+            db, FakeEngine(TRAP_SCRIPT), Settings(max_our_moves=1, trap_weighting="uniform")
+        ).build("x", chess.WHITE, [])
+        assert rep.children[0].trap_cp == pytest.approx(42.5)
+
+
+def test_trap_value_does_not_override_score(tmp_path: Path) -> None:
+    # 1.e4 now scores 60% for White: a clear edge beats any trap value.
+    spec = [*TRAP_SPEC, ("e4 e5", "1-0", 8)]
+    with make_db(tmp_path, spec) as db:
+        rep = Builder(db, FakeEngine(TRAP_SCRIPT), Settings(max_our_moves=1)).build(
+            "x", chess.WHITE, []
+        )
+    assert rep.children[0].san == "e4"
+    assert rep.children[0].trap_cp == 0
