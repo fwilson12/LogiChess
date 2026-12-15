@@ -124,3 +124,14 @@ def test_refuses_different_source(tmp_path: Path, zst_fixture: Path) -> None:
     ingest(zst_fixture, db, BAND, max_games=1)
     with pytest.raises(ValueError):
         ingest(FIXTURE, db, BAND)
+
+
+def test_partial_drops_cut_off_game(tmp_path: Path) -> None:
+    # Cut the file in the middle of game 08 (the Ruy Lopez), as a byte-range
+    # download would. Without partial, the half game would be counted 1-0.
+    text = FIXTURE.read_text()
+    cut = tmp_path / "cut.pgn"
+    cut.write_text(text[: text.index("9. h3 Nb8")])
+    stats = ingest(cut, tmp_path / "out.sqlite", BAND, partial=True)
+    assert stats.finished
+    assert (stats.games_seen, stats.games_accepted) == (7, 3)

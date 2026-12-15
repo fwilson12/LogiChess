@@ -32,6 +32,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--batch-size", type=int, default=DEFAULT_BATCH)
     p.add_argument("--max-ply", type=int, default=MAX_PLY)
     p.add_argument("--max-games", type=int, help="stop after this many accepted games")
+    p.add_argument(
+        "--partial",
+        action="store_true",
+        help="input is truncated (implied when the filename contains '.part')",
+    )
     args = p.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -43,6 +48,7 @@ def main(argv: list[str] | None = None) -> None:
         batch_size=args.batch_size,
         max_ply=args.max_ply,
         max_games=args.max_games,
+        partial=args.partial or ".part" in args.source.name,
     )
     state = "finished" if stats.finished else "paused (rerun to resume)"
     print(

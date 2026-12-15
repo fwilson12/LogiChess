@@ -52,8 +52,15 @@ def skip_bytes(stream: BinaryIO, n: int) -> None:
         n -= len(chunk)
 
 
-def iter_games(stream: BinaryIO, start_offset: int = 0) -> Iterator[RawGame]:
-    """Yield games in order. The stream must already be positioned at start_offset."""
+def iter_games(
+    stream: BinaryIO, start_offset: int = 0, drop_last: bool = False
+) -> Iterator[RawGame]:
+    """Yield games in order. The stream must already be positioned at start_offset.
+
+    drop_last skips the final game, for inputs cut off mid-file. A truncated
+    .zst ends silently at the last complete block, so that game is likely cut
+    short, and its result header would credit a half-played game.
+    """
     offset = start_offset
     headers: dict[str, str] = {}
     moves: list[str] = []
@@ -83,5 +90,5 @@ def iter_games(stream: BinaryIO, start_offset: int = 0) -> Iterator[RawGame]:
         if stripped and in_game:
             moves.append(stripped.decode("utf-8", "replace"))
 
-    if in_game:
+    if in_game and not drop_last:
         yield RawGame(headers, "\n".join(moves), game_start, offset)

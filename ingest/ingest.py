@@ -101,8 +101,12 @@ def ingest(
     batch_size: int = DEFAULT_BATCH,
     max_ply: int = MAX_PLY,
     max_games: int | None = None,
+    partial: bool = False,
 ) -> IngestStats:
     """Ingest games from source into db_path, resuming where a previous run stopped.
+
+    partial marks a truncated input (such as a byte-range download): the
+    final, probably incomplete game is skipped.
 
     max_games caps the number of accepted games in this call (for sampling a
     dump or testing resume). Progress is committed after each batch, together
@@ -134,7 +138,7 @@ def ingest(
                 log.info("resuming %s at byte %d", source.name, start)
                 skip_bytes(stream, start)
             stats.offset = start
-            _run(conn, stream, start, game_filter, batch_size, max_ply, max_games, stats)
+            _run(conn, stream, start, game_filter, batch_size, max_ply, max_games, partial, stats)
         finally:
             stream.close()
         return stats
@@ -150,6 +154,7 @@ def _run(
     batch_size: int,
     max_ply: int,
     max_games: int | None,
+    partial: bool,
     stats: IngestStats,
 ) -> None:
     batch = _Batch()
@@ -176,7 +181,7 @@ def _run(
             time.monotonic() - t0,
         )
 
-    for game in iter_games(stream, start):
+    for game in iter_games(stream, start, drop_last=partial):
         stats.games_seen += 1
         if game_filter.accepts(game.headers):
             if batch.add_game(san_tokens(game.movetext), game.headers["Result"], max_ply):
