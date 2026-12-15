@@ -4,7 +4,9 @@ Rules (CLAUDE.md):
 - Our moves: the best practical score among moves within ~0.3 pawns of the
   engine's best. Below 50 games in the position, trust the engine instead.
 - Opponent moves: keep every reply played in at least 5% of games (and in at
-  least a few games, so thin samples do not explode the tree).
+  least a few games, so thin samples do not explode the tree). With a
+  coverage target of N, keep a reply instead when the chance of reaching it
+  from the root is at least 1 in N.
 - Stop after 8 to 10 of our moves. Lean beats deep at club level.
 """
 
@@ -38,6 +40,13 @@ class Settings:
     # games per reply keeps the tree to lines people actually play: on a
     # 92k-game sample it cut a Pirc tree from ~2,300 of our moves to ~120.
     min_reply_games: int = 5
+    # Coverage target: keep an opponent reply when the line reaches it in at
+    # least 1 of `coverage` games (reply frequencies multiplied along the path,
+    # our moves counting as certain). None keeps the flat min_reply_freq rule.
+    # The flat rule spends as much effort on a 6% reply ten moves deep, met
+    # once in a few thousand games, as on a 6% reply at move 2. A reach floor
+    # spends it where games actually go.
+    coverage: int | None = None
     depth: int = 18
     multipv: int = 5
 
@@ -107,10 +116,11 @@ class Builder:
         # instead of a duplicate subtree the user would drill twice.
         self._seen: set[int] = {position_key(board)}
         self._color = color
-        children = self._expand(board, our_moves=0)
+        children = self._expand(board, our_moves=0, reach=1.0)
         return Repertoire(name, color, list(prefix), self.s, children)
 
-    def _expand(self, board: chess.Board, our_moves: int) -> list[RepNode]:
+    def _expand(self, board: chess.Board, our_moves: int, reach: float) -> list[RepNode]:
+        """reach: probability that a game following the repertoire gets here."""
         if board.is_game_over():
             return []
         if board.turn == self._color:
@@ -120,7 +130,7 @@ class Builder:
             nodes = [node] if node else []
             next_ours = our_moves + 1
         else:
-            nodes = self._replies(board)
+            nodes = self._replies(board, reach)
             next_ours = our_moves
 
         for node in nodes:
@@ -130,7 +140,8 @@ class Builder:
                 node.transposition = True
             else:
                 self._seen.add(key)
-                node.children = self._expand(board, next_ours)
+                child_reach = reach if node.ours else reach * (node.frequency or 0.0)
+                node.children = self._expand(board, next_ours, child_reach)
             board.pop()
         return nodes
 
@@ -175,7 +186,14 @@ class Builder:
             reason=reason,
         )
 
-    def _replies(self, board: chess.Board) -> list[RepNode]:
+    def keep_reply(self, frequency: float, reach: float) -> bool:
+        """The frequency rule alone; the caller applies the game-count floor."""
+        if self.s.coverage:
+            # Small tolerance: 1/N computed along a path can land a hair under.
+            return reach * frequency * self.s.coverage >= 1 - 1e-9
+        return frequency >= self.s.min_reply_freq
+
+    def _replies(self, board: chess.Board, reach: float) -> list[RepNode]:
         return [
             RepNode(
                 uci=m.uci,
@@ -187,5 +205,5 @@ class Builder:
                 reason="book",
             )
             for m in self.db.moves(board)
-            if m.frequency >= self.s.min_reply_freq and m.games >= self.s.min_reply_games
+            if self.keep_reply(m.frequency, reach) and m.games >= self.s.min_reply_games
         ]

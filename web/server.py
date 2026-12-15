@@ -61,6 +61,13 @@ def create_app(service: Service) -> FastAPI:
             raise HTTPException(404, "no such job")
         return {"status": j.status, "message": j.message, "name": j.name, "result": j.result}
 
+    @app.get("/api/gaps/{rep}")
+    def gaps(rep: str, limit: int = 10) -> dict:
+        try:
+            return service.gaps(rep, limit)
+        except KeyError as e:
+            raise HTTPException(404, "no such repertoire") from e
+
     @app.get("/api/drill/{rep}/next")
     def next_card(rep: str, new_per_day: int = 12) -> dict:
         return service.next_card(rep, new_per_day)

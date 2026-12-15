@@ -16,8 +16,9 @@ import chess
 
 from coach.store import NoteStore
 from drill import DrillCard, DrillStore
-from repertoire import Builder, Settings, count, load, save
+from repertoire import Builder, Repertoire, Settings, count, load, save
 from repertoire.build import Analyzer
+from repertoire.gaps import GAP_MIN_GAMES, find_gaps, format_line
 from tree import PositionDB
 
 # A correct answer that took this long counts as Hard rather than Good: the
@@ -184,6 +185,33 @@ class Service:
 
     def position(self, moves: list[str]) -> dict:
         return position_info(self.db, moves)
+
+    def load_rep(self, name: str) -> Repertoire:
+        # Look the name up among saved files rather than joining it into a
+        # path, so a crafted name cannot read outside the repertoire folder.
+        for path in self.rep_dir.glob("*.json"):
+            if path.stem == name:
+                return load(path)
+        raise KeyError(name)
+
+    def gaps(self, rep: str, limit: int = 10) -> dict:
+        if self.db is None:
+            return {"gaps": []}
+        found = find_gaps(self.load_rep(rep), self.db, limit, GAP_MIN_GAMES)
+        return {
+            "gaps": [
+                {
+                    "moves": g.moves,
+                    "line": format_line(g.sans),
+                    "last": g.sans[-1] if g.sans else "",
+                    "kind": g.kind,
+                    "reach": g.reach,
+                    "one_in": g.one_in,
+                    "games": g.games,
+                }
+                for g in found
+            ]
+        }
 
     # -- building --------------------------------------------------------
 

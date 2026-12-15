@@ -149,6 +149,7 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
 async function refreshState() {
   const s = await api("/api/state");
   $("#dbinfo").textContent = s.db ? `${s.games.toLocaleString()} games · ${s.db}` : "No position database in data/";
+  state.reps = s.repertoires;
   const sel = $("#rep-select");
   sel.innerHTML = "";
   for (const r of s.repertoires) {
@@ -165,7 +166,36 @@ async function refreshState() {
 $("#rep-select").addEventListener("change", (e) => {
   state.rep = e.target.value;
   loadCard();
+  if ($("#gaps").open) loadGaps();
 });
+
+// ---------------------------------------------------------------- gaps
+
+const GAP_KIND = { pruned: "pruned reply", depth: "line ends", "no move": "no move found" };
+
+async function loadGaps() {
+  const body = $("#gaps-table tbody");
+  body.innerHTML = "";
+  if (!state.rep) return;
+  const { gaps } = await api(`/api/gaps/${encodeURIComponent(state.rep)}`);
+  for (const g of gaps) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td class="num">1 in ${g.one_in.toLocaleString()}</td><td></td><td class="muted"></td>`;
+    tr.children[1].textContent = g.line;
+    tr.children[2].textContent = GAP_KIND[g.kind] ?? g.kind;
+    tr.title = `${g.games.toLocaleString()} games in the database`;
+    tr.addEventListener("click", () => {
+      state.buildMoves = [...g.moves];
+      const rep = state.reps?.find((r) => r.name === state.rep);
+      if (rep) $("#build-color").value = rep.color;
+      showView("build");
+    });
+    body.append(tr);
+  }
+  if (!gaps.length) body.innerHTML = `<tr><td class="muted">No gaps found.</td></tr>`;
+}
+
+$("#gaps").addEventListener("toggle", () => { if ($("#gaps").open) loadGaps(); });
 
 // ---------------------------------------------------------------- drill
 

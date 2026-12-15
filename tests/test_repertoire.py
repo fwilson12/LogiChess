@@ -9,6 +9,7 @@ import pytest
 from engine import Analysis, Line
 from ingest import GameFilter, ingest
 from repertoire import Builder, Settings, count, load, save, to_pgn
+from repertoire.gaps import find_gaps
 from tree import PositionDB
 
 
@@ -183,3 +184,78 @@ def test_forced_line_overrides_choice(db: PositionDB) -> None:
         Builder(db, FakeEngine(AFTER_E4)).build(
             "x", chess.BLACK, ["e4"], [["e4", "e5"], ["e4", "d6"]]
         )
+
+
+# Coverage target. After 1.e4 d6: 2.d4 80%, 2.Nf3 20%. After 2.d4 Nf6:
+# 3.Nc3 60%, 3.f3 40%, so 3.f3 is reached in 0.8 * 0.4 = 32% of games.
+COVERAGE_SPEC = [
+    ("e4 d6 d4 Nf6 Nc3 g6", "0-1", 12),
+    ("e4 d6 d4 Nf6 f3 g6", "1-0", 8),
+    ("e4 d6 Nf3 Nf6", "0-1", 5),
+]
+COVERAGE_SCRIPT = {
+    "e4": [("d6", 0)],
+    "e4 d6 d4": [("Nf6", 0)],
+    "e4 d6 Nf3": [("Nf6", 0)],
+    "e4 d6 d4 Nf6 Nc3": [("g6", 0)],
+    "e4 d6 d4 Nf6 f3": [("g6", 0)],
+}
+
+
+def build_coverage(db: PositionDB, coverage: int | None):
+    settings = Settings(max_our_moves=3, min_reply_games=1, coverage=coverage)
+    return Builder(db, FakeEngine(COVERAGE_SCRIPT), settings).build("x", chess.BLACK, ["e4"])
+
+
+def replies_after_nf6(rep) -> list[str]:
+    d4 = next(r for r in rep.children[0].children if r.san == "d4")
+    return [r.san for r in d4.children[0].children]
+
+
+def test_coverage_multiplies_along_the_path(tmp_path: Path) -> None:
+    with make_db(tmp_path, COVERAGE_SPEC) as db:
+        flat = build_coverage(db, None)
+        assert [r.san for r in flat.children[0].children] == ["d4", "Nf3"]
+        assert replies_after_nf6(flat) == ["Nc3", "f3"]
+
+        # 1 in 4: Nf3 (20%) is out; f3 is reached in 32% of games, so it stays.
+        rep = build_coverage(db, 4)
+        assert [r.san for r in rep.children[0].children] == ["d4"]
+        assert replies_after_nf6(rep) == ["Nc3", "f3"]
+
+        # 1 in 3: f3 is 40% locally, far above the flat 5% rule, but only 32%
+        # of games get there, which is under 1/3.
+        rep = build_coverage(db, 3)
+        assert replies_after_nf6(rep) == ["Nc3"]
+
+
+def test_coverage_keeps_min_reply_games_floor(tmp_path: Path) -> None:
+    with make_db(tmp_path, COVERAGE_SPEC) as db:
+        settings = Settings(max_our_moves=3, min_reply_games=6, coverage=1000)
+        rep = Builder(db, FakeEngine(COVERAGE_SCRIPT), settings).build("x", chess.BLACK, ["e4"])
+    # Nf3 (5 games) fails the floor even though 1 in 1000 would keep it.
+    assert [r.san for r in rep.children[0].children] == ["d4"]
+
+
+def test_biggest_gaps(tmp_path: Path) -> None:
+    with make_db(tmp_path, COVERAGE_SPEC) as db:
+        rep = build_coverage(db, 3)
+        gaps = find_gaps(rep, db)
+        # min_games hides thin pruned replies: f3 has 8 games, Nf3 has 5.
+        assert [g.sans[-1] for g in find_gaps(rep, db, min_games=6)] == ["f3"]
+    assert [(g.sans[-1], g.kind) for g in gaps] == [("f3", "pruned"), ("Nf3", "pruned")]
+    assert gaps[0].reach == pytest.approx(0.32)
+    assert gaps[0].one_in == 3
+    assert gaps[0].games == 8
+    assert gaps[0].moves[-1] == "f2f3"
+    assert chess.Board(gaps[0].fen).turn == chess.BLACK
+
+
+def test_gaps_report_depth_cutoffs(tmp_path: Path) -> None:
+    with make_db(tmp_path, COVERAGE_SPEC) as db:
+        settings = Settings(max_our_moves=1, min_reply_games=1)
+        rep = Builder(db, FakeEngine(COVERAGE_SCRIPT), settings).build("x", chess.BLACK, ["e4"])
+        gaps = find_gaps(rep, db)
+    found = [(g.sans[-1], g.kind, g.games) for g in gaps]
+    assert found == [("d4", "depth", 20), ("Nf3", "depth", 5)]
+    assert gaps[0].reach == pytest.approx(0.8)

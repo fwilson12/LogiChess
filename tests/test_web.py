@@ -91,3 +91,28 @@ def test_build_validation(client: TestClient) -> None:
     assert bad.status_code == 400
     bad = client.post("/api/build", json={"name": "x", "color": "black", "moves": []})
     assert bad.status_code == 400
+
+
+def test_gaps_endpoint(client: TestClient) -> None:
+    r = client.post(
+        "/api/build", json={"name": "pirc", "color": "black", "moves": ["e2e4", "d7d6"]}
+    )
+    wait_for(client, r.json()["job"])
+    gaps = client.get("/api/gaps/pirc").json()["gaps"]
+    assert gaps, "a 9-move tree over a tiny DB leaves pruned replies"
+    reaches = [g["reach"] for g in gaps]
+    assert reaches == sorted(reaches, reverse=True)
+    assert gaps[0]["moves"][:2] == ["e2e4", "d7d6"]
+    assert client.get("/api/gaps/nope").status_code == 404
+    assert client.get("/api/gaps/..%2Fx").status_code == 404
+
+
+def wait_for(client: TestClient, job: str) -> dict:
+    import time
+
+    for _ in range(200):
+        j = client.get(f"/api/jobs/{job}").json()
+        if j["status"] != "running":
+            return j
+        time.sleep(0.05)
+    raise AssertionError("build did not finish")
