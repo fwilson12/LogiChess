@@ -483,7 +483,7 @@ async function loadPositions() {
     const who = p.info?.white ? `${p.info.white} vs ${p.info.black}` : "";
     tr.innerHTML = `<td><div>${esc(p.tags.map((t) => t.label).join(", "))}</div>
       <div class="muted small">${esc(SOURCE[p.source] ?? p.source)}${who ? ` · ${esc(who)}` : ""}</div></td>
-      <td class="num small">${p.missed ? `${p.missed} missed` : ""}</td>`;
+      <td class="num small">${p.missed ? `${p.missed} missed` : ""}${p.noted ? `<br><span class="muted">note</span>` : ""}</td>`;
     tr.addEventListener("click", () => {
       cg.set({ fen: p.fen, orientation: p.fen.includes(" w ") ? "white" : "black", lastMove: undefined, movable: { color: undefined } });
       $("#board-caption").innerHTML = `${esc(p.best_san)} is the engine's move (${evalText(p.eval_cp ?? 0, null)})` +
@@ -501,6 +501,21 @@ $("#refill").addEventListener("click", async () => {
   try { await waitJob(job); } catch (err) { setStatusEl($("#session-status"), err.message, "bad"); }
   await refreshSession();
   loadPositions();
+});
+
+$("#notes-go").addEventListener("click", async () => {
+  const el = $("#notes-status");
+  $("#notes-go").disabled = true;
+  try {
+    const { job } = await api(`/api/sessions/${encodeURIComponent(state.session.id)}/notes`, {});
+    const j = await waitJob(job, (j) => setStatusEl(el, j.message || "Writing notes..."));
+    setStatusEl(el, j.message, "good");
+    loadPositions();
+  } catch (err) {
+    setStatusEl(el, err.message, "bad");
+  } finally {
+    $("#notes-go").disabled = false;
+  }
 });
 
 // ---------------------------------------------------------------- progress tab

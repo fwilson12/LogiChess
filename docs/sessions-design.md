@@ -1,7 +1,8 @@
 # Training sessions: design and phased plan
 
-Status: draft, written 2026-12-15 before implementation. Phases 1 to 4 are
-built on this branch; phase 5 is future work.
+Status: written 2026-12-15 before implementation, then updated to match what
+was built. Phases 1 to 4 are built; phase 5 is future work. Where the build
+differed from the first draft, this document now describes the build.
 
 ## Goal
 
@@ -131,18 +132,28 @@ column, `accepted` (JSON list of UCI moves also counted as correct), since a
 middlegame position often has two equally good moves.
 
 `data/themes.sqlite`: the theme index, positions found in game collections.
+Games are stored once (with their moves, for the "follows your lines"
+ranking, and the catalog openings they passed through, by position);
+positions point at them. A game keeps a position only when one of its tags
+has not been stored in the last 12 plies, about 8 positions per game.
 
 ```sql
-CREATE TABLE positions (
-  key INTEGER NOT NULL, fen TEXT NOT NULL,
-  source TEXT NOT NULL, game_id TEXT NOT NULL, url TEXT,
-  ply INTEGER NOT NULL, user_color TEXT,    -- for 'mine': the user's side
-  white_elo INTEGER, black_elo INTEGER,
-  opening TEXT NOT NULL,                     -- first 12 plies, UCI, space separated
-  tags INTEGER NOT NULL,                     -- bitmask over THEMES
-  PRIMARY KEY (source, game_id, ply)
+CREATE TABLE games (
+  id INTEGER PRIMARY KEY, source TEXT, game_id TEXT, url TEXT,
+  white TEXT, black TEXT, white_elo INTEGER, black_elo INTEGER, result TEXT,
+  time_class TEXT, played_at TEXT,
+  user_color TEXT,                            -- mine: the user's side
+  openings TEXT,                              -- ' kid pirc ': catalog ids passed through
+  moves TEXT,                                 -- UCI up to ply 80
+  UNIQUE (source, game_id)
 );
-CREATE TABLE progress (source TEXT PRIMARY KEY, offset INTEGER NOT NULL);
+CREATE TABLE positions (
+  game INTEGER, ply INTEGER, key INTEGER, fen TEXT,
+  turn TEXT,                                  -- side to move, whose view the tags take
+  tags INTEGER,                               -- bitmask over THEMES
+  PRIMARY KEY (game, ply)
+);
+CREATE TABLE progress (source TEXT PRIMARY KEY, offset INTEGER, games INTEGER);
 ```
 
 Coach explanations for positions outside a repertoire (explorer and theme

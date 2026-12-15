@@ -179,3 +179,6 @@ fieldset label { display: flex; gap: 6px; align-items: flex-start; cursor: point
   :root { --board: min(94vw, 560px); }
   .panel { width: var(--board); min-height: 0; }
 }
+
+#ask-form label { display: block; }
+#session-list td.bar { vertical-align: middle; }

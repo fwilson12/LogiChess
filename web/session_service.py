@@ -85,8 +85,11 @@ def lines_payload(board: chess.Board, analysis) -> list[dict]:
                 "uci": line.pv[0],
                 "san": sans[0] if sans else "",
                 "pv": _numbered(sans, board.ply()),
-                "cp": line.cp,
-                "mate": line.mate,
+                # From White's side, as lichess shows evals, whoever is to move.
+                "cp": line.cp if board.turn == chess.WHITE else -line.cp,
+                "mate": None
+                if line.mate is None
+                else (line.mate if board.turn == chess.WHITE else -line.mate),
             }
         )
     return out

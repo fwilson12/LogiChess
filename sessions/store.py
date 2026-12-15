@@ -63,7 +63,8 @@ _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
 def slugify(text: str, limit: int = 32) -> str:
-    slug = _SLUG_RE.sub("-", text.lower()).strip("-")[:limit].strip("-")
+    text = text.lower().replace("'", "").replace("\u2019", "")
+    slug = _SLUG_RE.sub("-", text).strip("-")[:limit].strip("-")
     return slug or "session"
 
 
