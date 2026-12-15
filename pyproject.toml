@@ -20,7 +20,7 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["ingest", "tree", "engine"]
+packages = ["ingest", "tree", "engine", "repertoire"]
 
 [tool.ruff]
 line-length = 100

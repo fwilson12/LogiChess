@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import chess
+import chess.pgn
+import pytest
+
+from engine import Analysis, Line
+from ingest import GameFilter, ingest
+from repertoire import Builder, Settings, count, load, save, to_pgn
+from tree import PositionDB
+
+
+def pgn_games(spec: list[tuple[str, str, int]]) -> str:
+    """Build PGN text from (moves, result, copies) tuples."""
+    out: list[str] = []
+    for moves, result, copies in spec:
+        for _ in range(copies):
+            out.append(
+                f'[Event "Rated Rapid game"]\n[Result "{result}"]\n'
+                f'[WhiteElo "1700"]\n[BlackElo "1700"]\n\n{moves} {result}\n'
+            )
+    return "\n".join(out)
+
+
+def make_db(tmp_path: Path, spec: list[tuple[str, str, int]]) -> PositionDB:
+    pgn = tmp_path / "games.pgn"
+    pgn.write_text(pgn_games(spec), encoding="utf-8")
+    db = tmp_path / "db.sqlite"
+    ingest(pgn, db, GameFilter(1500, 1900))
+    return PositionDB(db)
+
+
+def board_after(sans: str) -> chess.Board:
+    b = chess.Board()
+    for s in sans.split():
+        b.push_san(s)
+    return b
+
+
+class FakeEngine:
+    """Returns scripted lines for chosen positions, and every legal move at 0.00 elsewhere."""
+
+    def __init__(self, script: dict[str, list[tuple[str, int]]] | None = None) -> None:
+        self.script = {}
+        for moves, lines in (script or {}).items():
+            b = board_after(moves)
+            self.script[b.epd()] = [(b.parse_san(s).uci(), cp) for s, cp in lines]
+        self.calls = 0
+
+    def analyse(self, board: chess.Board, depth: int = 18, multipv: int = 5) -> Analysis:
+        self.calls += 1
+        epd = board.epd()
+        raw = self.script.get(epd) or [(m.uci(), 0) for m in board.legal_moves]
+        lines = sorted((Line(pv=[u], cp=cp) for u, cp in raw), key=lambda x: -x.cp)
+        return Analysis(epd=epd, depth=depth, engine="fake", lines=lines[:multipv])
+
+
+# Black repertoire after 1.e4. Black scores: c5 45%, e5 50%, d6 68%, a5 100%.
+SPEC = [
+    ("e4 c5", "1-0", 22),
+    ("e4 c5", "0-1", 18),
+    ("e4 e5", "1-0", 15),
+    ("e4 e5", "0-1", 15),
+    ("e4 d6 d4 Nf6 Nc3 g6", "0-1", 12),
+    ("e4 d6 d4 Nf6 Nc3 g6", "1-0", 8),
+    ("e4 d6 Nf3 Nf6", "0-1", 4),
+    ("e4 d6 a3 Nf6", "0-1", 1),  # 1 of 25 replies: 4%, pruned
+    ("e4 a5", "0-1", 10),
+]
+AFTER_E4 = {"e4": [("c5", -20), ("e5", -25), ("d6", -45), ("a5", -150)]}
+
+
+@pytest.fixture
+def db(tmp_path: Path):
+    pdb = make_db(tmp_path, SPEC)
+    yield pdb
+    pdb.close()
+
+
+def test_practical_choice_within_margin(db: PositionDB) -> None:
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=1)).build(
+        "pirc", chess.BLACK, ["e4"]
+    )
+    [ours] = rep.children
+    # d6 is 25cp worse than c5 (inside the 30cp margin) and scores best.
+    # a5 scores 100% but is outside the margin, so it is never considered.
+    assert (ours.san, ours.reason) == ("d6", "practical")
+    assert ours.score == pytest.approx(17 / 25)
+    assert ours.eval_cp == -45
+
+
+def test_opponent_pruning(db: PositionDB) -> None:
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=1)).build(
+        "pirc", chess.BLACK, ["e4"]
+    )
+    replies = rep.children[0].children
+    assert [r.san for r in replies] == ["d4", "Nf3"]  # a3 at 4% is pruned
+    assert replies[0].frequency == pytest.approx(0.8)
+    assert all(not r.children for r in replies)  # depth cap: one move of ours
+
+
+def test_small_sample_falls_back_to_engine(db: PositionDB) -> None:
+    # After 1.e4 d6 2.d4 only 20 games exist (< 50): the DB's Nf6 loses to
+    # the engine's preference even though Nf6 was the only move played.
+    script = {**AFTER_E4, "e4 d6 d4": [("g6", 10), ("Nf6", 0)]}
+    rep = Builder(db, FakeEngine(script), Settings(max_our_moves=2)).build(
+        "pirc", chess.BLACK, ["e4"]
+    )
+    d4 = rep.children[0].children[0]
+    [ours] = d4.children
+    assert (ours.san, ours.reason) == ("g6", "engine")
+
+
+def test_wide_margin_and_low_threshold(db: PositionDB) -> None:
+    # With a huge margin a5 becomes a candidate; it has exactly 10 games.
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=1, margin_cp=500)).build(
+        "x", chess.BLACK, ["e4"]
+    )
+    assert rep.children[0].san == "a5"
+    rep = Builder(
+        db, FakeEngine(AFTER_E4), Settings(max_our_moves=1, margin_cp=500, min_move_games=11)
+    ).build("x", chess.BLACK, ["e4"])
+    assert rep.children[0].san == "d6"
+
+
+def test_transposition_expanded_once(tmp_path: Path) -> None:
+    spec = [("Nf3 d5 d4 Nf6 c4", "1-0", 30), ("Nf3 Nf6 d4 d5 c4", "1-0", 30)]
+    with make_db(tmp_path, spec) as db:
+        script = {"": [("Nf3", 20)], "Nf3 d5": [("d4", 20)], "Nf3 Nf6": [("d4", 20)]}
+        rep = Builder(db, FakeEngine(script), Settings(max_our_moves=5)).build("x", chess.WHITE, [])
+    nf3 = rep.children[0]
+    assert sorted(r.san for r in nf3.children) == ["Nf6", "d5"]
+    tails = [reply.children[0].children[0] for reply in nf3.children]  # ...d4 then black
+    flags = sorted(t.transposition for t in tails)
+    assert flags == [False, True]
+    expanded = next(t for t in tails if not t.transposition)
+    assert expanded.children  # our next move exists only under the first path
+    assert not next(t for t in tails if t.transposition).children
+
+
+def test_export_roundtrip(tmp_path: Path, db: PositionDB) -> None:
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=3)).build(
+        "pirc", chess.BLACK, ["e4"]
+    )
+    pgn_path, json_path = save(rep, tmp_path / "out")
+    game = chess.pgn.read_game(pgn_path.open(encoding="utf-8"))
+    mainline = [m.uci() for m in game.mainline_moves()]
+    assert mainline[:2] == ["e2e4", "d7d6"]
+    assert game.headers["Black"] == "Repertoire"
+    assert "Chosen by practical" in to_pgn(rep)
+
+    loaded = load(json_path)
+    assert loaded == rep
+    assert count(loaded) == count(rep)
