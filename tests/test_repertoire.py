@@ -162,3 +162,24 @@ def test_min_reply_games(db: PositionDB) -> None:
         "pirc", chess.BLACK, ["e4"]
     )
     assert [r.san for r in rep.children[0].children] == ["d4"]
+
+
+def test_forced_line_overrides_choice(db: PositionDB) -> None:
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=2)).build(
+        "pirc", chess.BLACK, ["e4"], force=[["e4", "e5"]]
+    )
+    [ours] = rep.children
+    assert (ours.san, ours.reason, ours.eval_cp) == ("e5", "forced", -25)
+
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=2)).build(
+        "pirc", chess.BLACK, ["e4"], force=[["e4", "d6", "d4", "g6"]]
+    )
+    d6 = rep.children[0]
+    assert d6.san == "d6" and d6.reason == "forced"
+    after_d4 = next(r for r in d6.children if r.san == "d4")
+    assert (after_d4.children[0].san, after_d4.children[0].reason) == ("g6", "forced")
+
+    with pytest.raises(ValueError):
+        Builder(db, FakeEngine(AFTER_E4)).build(
+            "x", chess.BLACK, ["e4"], [["e4", "e5"], ["e4", "d6"]]
+        )

@@ -15,7 +15,7 @@ from typing import Protocol
 
 import chess
 
-from engine.types import Analysis
+from engine.types import Analysis, Line
 from ingest.db import position_key
 from tree import PositionDB
 
@@ -51,7 +51,7 @@ class RepNode:
     score: float | None  # DB score for the side that played the move
     frequency: float | None  # share of games at the parent that chose this move
     eval_cp: int | None = None  # engine eval after our move, our point of view
-    reason: str = ""  # ours: "practical" or "engine"; theirs: "book"
+    reason: str = ""  # ours: "practical", "engine" or "forced"; theirs: "book"
     transposition: bool = False  # position already covered elsewhere in the tree
     children: list[RepNode] = field(default_factory=list)
 
@@ -77,7 +77,28 @@ class Builder:
         self.engine = engine
         self.s = settings or Settings()
 
-    def build(self, name: str, color: chess.Color, prefix: list[str]) -> Repertoire:
+    def build(
+        self,
+        name: str,
+        color: chess.Color,
+        prefix: list[str],
+        force: list[list[str]] | None = None,
+    ) -> Repertoire:
+        """force: SAN lines from the start position whose moves for our side
+        override the automatic choice, e.g. ["e4", "d6", "d4", "Nf6"] to keep a
+        Pirc a Pirc. Matched by position, so they also apply after transpositions.
+        """
+        self._forced: dict[int, str] = {}
+        for line in force or []:
+            b = chess.Board()
+            for san in line:
+                move = b.parse_san(san)
+                if b.turn == color:
+                    key = position_key(b)
+                    if self._forced.setdefault(key, move.uci()) != move.uci():
+                        raise ValueError(f"forced lines disagree at {b.epd()}")
+                b.push(move)
+
         board = chess.Board()
         for san in prefix:
             board.push_san(san)
@@ -122,7 +143,14 @@ class Builder:
 
         pick = analysis.lines[0]
         reason = "engine"
-        if position_games >= self.s.min_position_games:
+        forced = self._forced.get(position_key(board))
+        match = None
+        if forced is not None:
+            # Keep the engine's eval when the forced move is among its lines.
+            match = next((line for line in analysis.lines if line.move == forced), None)
+            pick = match or Line(pv=[forced], cp=0)
+            reason = "forced"
+        elif position_games >= self.s.min_position_games:
             practical = [
                 line
                 for line in analysis.within(self.s.margin_cp)
@@ -143,7 +171,7 @@ class Builder:
             games=st.games if st else 0,
             score=st.score if st else None,
             frequency=st.frequency if st else None,
-            eval_cp=pick.cp,
+            eval_cp=None if reason == "forced" and match is None else pick.cp,
             reason=reason,
         )
 

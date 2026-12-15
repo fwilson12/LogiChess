@@ -20,6 +20,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--color", choices=["white", "black"], required=True)
     p.add_argument("--start", default="", help='SAN moves defining the opening, e.g. "e4 d6"')
     p.add_argument("--name", required=True)
+    p.add_argument(
+        "--force",
+        action="append",
+        default=[],
+        help='SAN line whose moves for our side are fixed, e.g. "e4 d6 d4 Nf6" (repeatable)',
+    )
     p.add_argument("--out-dir", type=Path, default=Path("data/repertoires"))
     p.add_argument("--max-moves", type=int, default=d.max_our_moves, help="our moves deep")
     p.add_argument("--margin", type=int, default=d.margin_cp, help="centipawns from best")
@@ -37,7 +43,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     color = chess.WHITE if args.color == "white" else chess.BLACK
     with PositionDB(args.db) as db, Engine() as engine:
-        rep = Builder(db, engine, settings).build(args.name, color, args.start.split())
+        rep = Builder(db, engine, settings).build(
+            args.name, color, args.start.split(), [f.split() for f in args.force]
+        )
     pgn_path, json_path = save(rep, args.out_dir)
     ours, theirs = count(rep)
     print(f"{rep.name}: {ours} of our moves, {theirs} opponent replies")
