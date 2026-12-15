@@ -88,12 +88,37 @@
         <div id="session-status" class="status small"></div>
       </div>
       <div class="tabs">
+        <button data-tab="learn">Learn</button>
         <button data-tab="drill" class="active">Drill</button>
         <button data-tab="explore">Explore</button>
-        <button data-tab="lines">Lines</button>
         <button data-tab="progress">Progress</button>
         <button data-tab="notes">Notes</button>
       </div>
+
+      <section id="tab-learn" class="tab hidden">
+        <div class="row">
+          <span id="learn-name" class="strong"></span>
+          <span id="learn-meta" class="muted small"></span>
+        </div>
+        <div id="learn-line" class="moves stepper"></div>
+        <div id="learn-status" class="status"></div>
+        <div class="actions">
+          <button id="learn-prev" title="Previous move (left arrow)">&lsaquo;</button>
+          <button id="learn-next" class="primary" title="Next move (right arrow)">Next &rsaquo;</button>
+          <button id="learn-practice">Play it from memory</button>
+          <button id="learn-watch" class="hidden">Walk through it again</button>
+          <button id="learn-on" class="hidden primary">Next line</button>
+        </div>
+        <div id="learn-coach" class="coachbox">
+          <p id="learn-note" class="note"></p>
+          <p id="learn-fact" class="muted small"></p>
+        </div>
+        <p id="learn-coach-status" class="muted small"></p>
+        <details id="learn-all">
+          <summary id="learn-all-label">All lines</summary>
+          <table id="learn-lines"><tbody></tbody></table>
+        </details>
+      </section>
 
       <section id="tab-drill" class="tab">
         <div id="line" class="moves"></div>
@@ -129,37 +154,16 @@
         <div id="session-explore-slot"></div>
       </section>
 
-      <section id="tab-lines" class="tab hidden">
-        <div id="lines-opening">
-          <p class="muted small">Start line: <span id="lines-start"></span></p>
-          <p class="strong">Preferred lines</p>
-          <p class="muted small">Kept in the repertoire whatever the database says. Add one from
-            the Explore tab, then rebuild.</p>
-          <ul id="preferred" class="list"></ul>
-          <div class="actions"><button id="rebuild">Rebuild repertoire</button></div>
-          <details id="gaps">
-            <summary>Biggest gaps</summary>
-            <p class="muted small">Positions this repertoire does not cover, by how often a game
-              gets there. Click one to explore it.</p>
-            <table id="gaps-table"><tbody></tbody></table>
-          </details>
-        </div>
-        <div id="lines-theme" class="hidden">
-          <p class="muted small">Positions in this session, your own games first.</p>
-          <table id="positions-table"><tbody></tbody></table>
-          <div class="actions">
-            <button id="refill">Find more positions</button>
-            <button id="notes-go">Write coach notes</button>
-          </div>
-          <div id="notes-status" class="status small"></div>
-        </div>
-      </section>
-
       <section id="tab-progress" class="tab hidden">
         <div id="progress-grid" class="stats"></div>
         <p class="strong">Where you go wrong</p>
         <table id="weakest"><tbody></tbody></table>
         <div id="tag-progress"></div>
+        <div id="theme-actions" class="actions hidden">
+          <button id="refill">Find more positions</button>
+          <button id="notes-go">Write coach notes</button>
+        </div>
+        <div id="notes-status" class="status small"></div>
         <div id="playouts"></div>
         <p class="strong">History</p>
         <ul id="events" class="list muted small"></ul>
@@ -175,6 +179,21 @@
           <button id="archive" class="plain">Archive session</button>
         </div>
         <div id="context-status" class="status small"></div>
+        <details id="rep-settings">
+          <summary>Repertoire settings</summary>
+          <p class="muted small">Start line: <span id="lines-start"></span></p>
+          <p class="strong">Preferred lines</p>
+          <p class="muted small">Kept in the repertoire whatever the database says. Add one from
+            the Explore tab, then rebuild.</p>
+          <ul id="preferred" class="list"></ul>
+          <div class="actions"><button id="rebuild">Rebuild repertoire</button></div>
+          <details id="gaps">
+            <summary>Biggest gaps</summary>
+            <p class="muted small">Positions this repertoire does not cover, by how often a game
+              gets there. Click one to explore it.</p>
+            <table id="gaps-table"><tbody></tbody></table>
+          </details>
+        </details>
       </section>
     </aside>
 

@@ -97,6 +97,25 @@ def build_args(spec: SessionSpec) -> tuple[chess.Color, list[str], list[list[str
     return color, prefix, force
 
 
+def setup_moves(spec: SessionSpec) -> set[str]:
+    """Our moves in the catalog line of the session's opening (or its start
+    line), as SAN: the setup the repertoire should keep where it can."""
+    color = chess.WHITE if spec.color == "white" else chess.BLACK
+    found = openings.get(spec.opening) if spec.opening else None
+    sans = list(found.moves) if found and found.color == spec.color else spec.start_sans()
+    board = chess.Board()
+    out: set[str] = set()
+    for san in sans:
+        if board.turn == color:
+            out.add(san.rstrip("+#"))
+        board.push_san(san)
+    # Castling short belongs to nearly every setup that fianchettoes or
+    # develops the king's knight; adding it keeps the king safe in sidelines.
+    if out & {"g6", "Nf6", "Nf3", "g3"}:
+        out.add("O-O")
+    return out
+
+
 def build_opening(
     session: Session,
     db: PositionDB,
@@ -109,7 +128,7 @@ def build_opening(
     """Build (or rebuild) an opening session's repertoire and sync its deck."""
     color, prefix, force = build_args(session.spec)
     rep = Builder(db, engine, settings or Settings(), predictor).build(
-        session.deck, color, prefix, force
+        session.deck, color, prefix, force, style=setup_moves(session.spec)
     )
     save(rep, rep_dir)
     added, changed, removed = drill.sync(rep)

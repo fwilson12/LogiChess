@@ -264,6 +264,41 @@ can refill a theme session from the latest games first.
    proposes sessions on its own, and a learned classifier if the
    hand-written detectors stop being enough.
 
+## Opening courses
+
+The first opening sessions drilled the repertoire position by position in
+FSRS order, which felt like puzzles from unrelated games with no reason
+given. An opening session now opens on **Learn** (`sessions/course.py`,
+`web/course_service.py`):
+
+- The repertoire is cut into lines, root to leaf. Lines that stop at a
+  transposition continue along the likeliest moves of the subtree they
+  transpose into, so no line ends abruptly.
+- Course order: lines that follow the opening's book moves first; the main
+  line takes the likeliest reply at every turn; each next line is the one
+  that leaves the lines already taught at the likeliest point, and is named
+  by that move ("5.f4").
+- **Watch**: step through the line; every move shows a note. One coach call
+  per line returns an intro and a note per move as JSON
+  (`coach.explain.build_line`), grounded in each move's database and engine
+  facts and any earlier branch note; any move it names must be legal in a
+  position of the line. Notes are cached in `explanations` with kind
+  `line:<id>` and the prompt hash. Until they arrive (or without a coach)
+  each move shows its facts in plain words.
+- **Play it from memory**: from move 1, opponent moves play themselves; the
+  first try at each of the user's moves is graded through the deck's card,
+  so FSRS keeps scheduling. A clean play-through marks the line learned
+  (`line_progress` in sessions.sqlite); a line with due cards comes back as
+  "due for review" before new lines.
+- The builder takes a **setup** (`Builder.build(style=...)`): the user's
+  moves of the catalog line. Off the forced lines a setup move within
+  `style_margin_cp` (60) of the engine's best is chosen, so a King's Indian
+  stays a King's Indian against 2.Nf3 or the London.
+
+The old position-by-position deck stays as **Review**. Theme sessions keep
+the Drill tab; their Positions list was removed (its actions moved to
+Progress), and the repertoire settings moved under Notes.
+
 ## Play-outs (phase 5)
 
 A session position is a moment from a game; the drill asks for one move,

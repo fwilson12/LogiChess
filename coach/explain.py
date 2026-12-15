@@ -227,3 +227,79 @@ def build_review(
         f"{PROMPT_VERSION}\n{SYSTEM_PROMPT}\nreview\n{text}".encode()
     ).hexdigest()
     return Prompt(text, allowed, digest)
+
+
+def build_line(
+    color: chess.Color,
+    moves: list,  # sessions.course.CourseMove
+    facts: list[str],
+    opening: str = "",
+    goal: str = "",
+    context: str = "",
+    branch_notes: dict[int, str] | None = None,
+) -> Prompt:
+    """A prompt for a whole repertoire line: one short note per move, as a
+    coach would talk a student through it, grounded in each move's database
+    and engine facts. The answer is JSON: {"intro": str, "notes": [str, ...]}."""
+    us, them = _side(color), _side(not color)
+    boards: list[chess.Board] = []
+    mentioned: list[str] = []
+    parts: list[str] = []
+    if goal:
+        parts.append(f"Training goal: {goal}.")
+    if context.strip():
+        parts.append(f"The student's notes on their preferences: {context.strip()[:400]}")
+    parts += [
+        f"The student plays {us}{f' in the {opening}' if opening else ''} and is learning this "
+        "repertoire line move by move.",
+        "",
+        "The line, with what is known about each move (from a database of club games at the "
+        "student's level and from Stockfish):",
+    ]
+    for i, (m, fact) in enumerate(zip(moves, facts, strict=True)):
+        boards.append(chess.Board(m.fen))
+        mentioned.append(m.san)
+        who = "student" if m.ours else them
+        extra = (
+            f" Earlier coach note here: {branch_notes[i]}"
+            if branch_notes and i in branch_notes
+            else ""
+        )
+        parts.append(f"  {i + 1}. {_numbered([m.san], m.ply)} ({who}) {fact}{extra}")
+    final = chess.Board(moves[-1].fen)
+    final.push_uci(moves[-1].uci)
+    boards.append(final)
+    parts += [
+        "",
+        f'Write a JSON object with two keys. "intro": two sentences on what {us} is aiming for '
+        'in this line (structure, plans, typical breaks). "notes": a list with exactly '
+        f"{len(moves)} strings, one per move above, in order. For each of the student's moves "
+        "say in one or two short sentences why it is played: the idea, the plan or the threat "
+        "it meets. For each opponent move say what it wants and what the student should watch "
+        "for. Plain language for a club player, about plans and pawn structure, not "
+        "calculation. Name only moves listed above or legal in these positions, in SAN with "
+        "move numbers. Do not invent variations. Answer with the JSON only.",
+    ]
+    text = "\n".join(parts)
+    allowed = AllowedMoves.build(boards, mentioned)
+    digest = hashlib.sha256(f"{PROMPT_VERSION}\n{SYSTEM_PROMPT}\nline\n{text}".encode()).hexdigest()
+    return Prompt(text, allowed, digest)
+
+
+def parse_line_notes(raw: str, count: int) -> dict | None:
+    """{"intro": str, "notes": [str] * count} from the model's answer, or None."""
+    import json
+
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(raw[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("notes"), list):
+        return None
+    notes = [str(n).strip() for n in data["notes"]][:count]
+    if len(notes) < count:
+        notes += [""] * (count - len(notes))
+    return {"intro": str(data.get("intro") or "").strip(), "notes": notes}

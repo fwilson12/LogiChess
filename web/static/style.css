@@ -190,3 +190,18 @@ fieldset label { display: flex; gap: 6px; align-items: flex-start; cursor: point
 .mark-mistake { color: #d59020; }
 .mark-inaccuracy { color: #56b4e9; }
 #play-marks tr.active { background: #302e2c; }
+
+.stepper .san { cursor: pointer; padding: 0 2px; border-radius: 2px; }
+.stepper .san:hover { background: #3a3835; }
+.stepper .san.current { background: var(--accent); color: #fff; }
+.stepper .san.future { color: var(--muted); }
+.stepper .san.ours { font-weight: 600; }
+.coachbox { min-height: 7em; }
+.coachbox .note { margin: 0; }
+.coachbox .muted { margin: 6px 0 0; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line); margin-right: 6px; }
+.dot.learned { background: var(--good); }
+.dot.due { background: #d59020; }
+.dot.started { background: var(--accent); }
+#learn-lines tr.active { background: #302e2c; }
+#learn-lines td { vertical-align: top; }

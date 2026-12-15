@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS events (
   data     TEXT NOT NULL             -- JSON
 );
 CREATE INDEX IF NOT EXISTS events_session ON events (session, at);
+CREATE TABLE IF NOT EXISTS line_progress (
+  session    TEXT NOT NULL,
+  line       TEXT NOT NULL,          -- course line id (hash of its UCI moves)
+  watched_at TEXT,                   -- first walked through with the coach
+  learned_at TEXT,                   -- first played through from memory
+  plays      INTEGER NOT NULL DEFAULT 0,
+  clean      INTEGER NOT NULL DEFAULT 0,  -- plays with no wrong move
+  last_at    TEXT,
+  PRIMARY KEY (session, line)
+);
 """
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -294,6 +304,49 @@ class SessionStore:
         )
 
     # -- events ----------------------------------------------------------
+
+    # -- course lines (opening sessions) ------------------------------------
+
+    def line_progress(self, sid: str) -> dict[str, dict]:
+        out = {}
+        for line, watched, learned, plays, clean, last in self.conn.execute(
+            "SELECT line, watched_at, learned_at, plays, clean, last_at FROM line_progress "
+            "WHERE session = ?",
+            (sid,),
+        ):
+            out[line] = {
+                "watched": watched,
+                "learned": learned,
+                "plays": plays,
+                "clean": clean,
+                "last": last,
+            }
+        return out
+
+    def line_watched(self, sid: str, line: str) -> None:
+        now = _now()
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO line_progress (session, line, watched_at, last_at) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT (session, line) DO UPDATE SET "
+                "watched_at = COALESCE(watched_at, excluded.watched_at), "
+                "last_at = excluded.last_at",
+                (sid, line, now, now),
+            )
+
+    def line_played(self, sid: str, line: str, mistakes: int) -> None:
+        """A play-through from memory. The first clean one marks the line learned."""
+        now = _now()
+        clean = 1 if mistakes == 0 else 0
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO line_progress (session, line, watched_at, learned_at, plays, clean, "
+                "last_at) VALUES (?, ?, ?, ?, 1, ?, ?) "
+                "ON CONFLICT (session, line) DO UPDATE SET plays = plays + 1, "
+                "clean = clean + excluded.clean, last_at = excluded.last_at, "
+                "learned_at = COALESCE(learned_at, excluded.learned_at)",
+                (sid, line, now, now if clean else None, clean, now),
+            )
 
     def log(self, sid: str, kind: str, data: dict | None = None) -> None:
         with self.conn:

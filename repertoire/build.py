@@ -62,6 +62,10 @@ class Settings:
     # "uniform": every scored reply counts the same. See trap_value.
     trap_weighting: str = "frequency"
     trap_depth: int = 12  # shallower than `depth`: one search per reply adds up. 0 disables.
+    # Setup moves (see Builder.build): how far behind the engine's best a
+    # setup move may be and still be chosen. Wider than margin_cp because a
+    # system opening gives up a little objectively to keep its plans.
+    style_margin_cp: int = 60
     trap_cap_cp: int = 500
     trap_min_games: int = 3  # replies seen less often are noise, not habits
     trap_max_replies: int = 6
@@ -120,11 +124,19 @@ class Builder:
         color: chess.Color,
         prefix: list[str],
         force: list[list[str]] | None = None,
+        style: set[str] | None = None,
     ) -> Repertoire:
         """force: SAN lines from the start position whose moves for our side
         override the automatic choice, e.g. ["e4", "d6", "d4", "Nf6"] to keep a
         Pirc a Pirc. Matched by position, so they also apply after transpositions.
+
+        style: SAN moves of the opening's setup (e.g. Nf6, g6, Bg7, d6, O-O for
+        a King's Indian). Off the forced lines, a setup move within
+        style_margin_cp of the engine's best is preferred, so the repertoire
+        keeps its character against other move orders (2.Nf3, 2.Bf4) instead
+        of switching to whatever scores best there.
         """
+        self._style = {san.rstrip("+#") for san in style or ()}
         self._forced: dict[int, str] = {}
         self._traps: dict[tuple[int, str], float | None] = {}
         for line in force or []:
@@ -190,6 +202,9 @@ class Builder:
             match = next((line for line in analysis.lines if line.move == forced), None)
             pick = match or Line(pv=[forced], cp=0)
             reason = "forced"
+        elif style_pick := self._style_move(board, analysis):
+            pick = style_pick
+            reason = "style"
         elif position_games >= self.s.min_position_games:
             practical = [
                 line
@@ -221,6 +236,15 @@ class Builder:
             trap_cp=self._trap(board, pick.move),
             reason=reason,
         )
+
+    def _style_move(self, board: chess.Board, analysis) -> Line | None:
+        if not getattr(self, "_style", None):
+            return None
+        for line in analysis.within(self.s.style_margin_cp):
+            san = board.san(chess.Move.from_uci(line.move)).rstrip("+#")
+            if san in self._style:
+                return line  # lines come best first
+        return None
 
     def _trap(self, board: chess.Board, uci: str) -> float | None:
         if not self.s.trap_depth:

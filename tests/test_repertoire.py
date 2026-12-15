@@ -313,3 +313,17 @@ def test_trap_value_does_not_override_score(tmp_path: Path) -> None:
         )
     assert rep.children[0].san == "e4"
     assert rep.children[0].trap_cp == 0
+
+
+def test_style_keeps_the_setup_within_its_margin(db: PositionDB) -> None:
+    # After 1.e4 the engine prefers c5 (-20) and the database likes d6; a
+    # setup listing e5 picks e5 (-25, within the 60 cp style margin) over both.
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=1)).build(
+        "x", chess.BLACK, ["e4"], style={"e5"}
+    )
+    assert (rep.children[0].san, rep.children[0].reason) == ("e5", "style")
+    # a5 (-150) is part of no sane setup, and too far behind the engine anyway.
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=1)).build(
+        "x", chess.BLACK, ["e4"], style={"a5"}
+    )
+    assert rep.children[0].reason == "practical"

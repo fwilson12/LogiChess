@@ -23,6 +23,7 @@ from repertoire.gaps import GAP_MIN_GAMES, find_gaps, format_line
 from sessions import openings
 from sessions.spec import SessionSpec
 from tree import PositionDB
+from web.course_service import CourseMixin
 from web.play_service import PlayMixin
 from web.session_service import SessionMixin
 
@@ -131,7 +132,7 @@ class Job:
     result: dict = field(default_factory=dict)
 
 
-class Service(SessionMixin, PlayMixin):
+class Service(SessionMixin, PlayMixin, CourseMixin):
     Job = Job
 
     def __init__(
