@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS cards (
   due         TEXT,               -- copy of the FSRS due time, for indexing
   leak_wrong   INTEGER NOT NULL DEFAULT 0,  -- real games where the user went wrong here
   leak_reached INTEGER NOT NULL DEFAULT 0,  -- real games that reached this position
+  source      TEXT    NOT NULL DEFAULT 'rep',  -- 'rep', or 'games': an engine move for
+                                             -- a position the user misplayed off book
   PRIMARY KEY (rep, key)
 );
 CREATE INDEX IF NOT EXISTS cards_due ON cards (rep, due);
@@ -68,6 +70,7 @@ class DrillCard:
     due: datetime | None
     leak_wrong: int = 0
     leak_reached: int = 0
+    source: str = "rep"
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +141,8 @@ class DrillStore:
                     self.conn.execute(
                         f"ALTER TABLE cards ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0"
                     )
+            if "source" not in cols:
+                self.conn.execute("ALTER TABLE cards ADD COLUMN source TEXT NOT NULL DEFAULT 'rep'")
 
     def close(self) -> None:
         self.conn.close()
@@ -165,9 +170,9 @@ class DrillStore:
                 prompts[p.key] = p
 
         existing = {
-            key: uci
-            for key, uci in self.conn.execute(
-                "SELECT key, uci FROM cards WHERE rep = ?", (rep.name,)
+            key: (uci, source)
+            for key, uci, source in self.conn.execute(
+                "SELECT key, uci, source FROM cards WHERE rep = ?", (rep.name,)
             )
         }
         added = changed = 0
@@ -181,10 +186,12 @@ class DrillStore:
                         row,
                     )
                     added += 1
-                elif existing[key] != p.uci:
+                elif existing[key][0] != p.uci or existing[key][1] != "rep":
+                    # A games card the repertoire now covers becomes a normal card.
                     self.conn.execute(
                         "UPDATE cards SET fen=?, uci=?, san=?, line=?, weight=?, ply=?, "
-                        "introduced=NULL, fsrs=NULL, due=NULL WHERE rep=? AND key=?",
+                        "introduced=NULL, fsrs=NULL, due=NULL, source='rep' "
+                        "WHERE rep=? AND key=?",
                         row,
                     )
                     changed += 1
@@ -194,11 +201,41 @@ class DrillStore:
                         "WHERE rep=? AND key=?",
                         row,
                     )
-            gone = [k for k in existing if k not in prompts]
+            # Games cards are not part of the tree, so a sync leaves them alone.
+            gone = [k for k, (_, src) in existing.items() if src == "rep" and k not in prompts]
             self.conn.executemany(
                 "DELETE FROM cards WHERE rep = ? AND key = ?", [(rep.name, k) for k in gone]
             )
         return added, changed, len(gone)
+
+    def add_games_cards(
+        self, rep: str, items: list[tuple[int, str, str, str, list[str], int]]
+    ) -> int:
+        """Cards for positions the user misplayed right after the book, with
+        the engine's move as the answer. `items` holds (key, fen, uci, san,
+        line, misses). Positions the repertoire already covers are skipped
+        (their leak counts come from flag_leaks). Returns how many were new."""
+        added = 0
+        with self.conn:
+            for key, fen, uci, san, line, misses in items:
+                row = self.conn.execute(
+                    "SELECT source FROM cards WHERE rep = ? AND key = ?", (rep, key)
+                ).fetchone()
+                if row is None:
+                    self.conn.execute(
+                        "INSERT INTO cards (rep, key, fen, uci, san, line, weight, ply, "
+                        "leak_wrong, leak_reached, source) "
+                        "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'games')",
+                        (rep, key, fen, uci, san, json.dumps(line), len(line), misses, misses),
+                    )
+                    added += 1
+                elif row[0] == "games":
+                    self.conn.execute(
+                        "UPDATE cards SET leak_wrong = ?, leak_reached = ? "
+                        "WHERE rep = ? AND key = ?",
+                        (misses, misses, rep, key),
+                    )
+        return added
 
     # -- queue -----------------------------------------------------------
 
@@ -291,7 +328,22 @@ class DrillStore:
         return self._card(row) if row else None
 
     def _card(self, row: tuple) -> DrillCard:
-        rep, key, fen, uci, san, line, weight, ply, introduced, _fsrs, due, wrong, reached = row
+        (
+            rep,
+            key,
+            fen,
+            uci,
+            san,
+            line,
+            weight,
+            ply,
+            introduced,
+            _fsrs,
+            due,
+            wrong,
+            reached,
+            source,
+        ) = row
         return DrillCard(
             rep=rep,
             key=key,
@@ -305,6 +357,7 @@ class DrillStore:
             due=_parse(due),
             leak_wrong=wrong,
             leak_reached=reached,
+            source=source,
         )
 
     # -- reviewing -------------------------------------------------------

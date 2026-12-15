@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from drill import DrillStore
+from engine.types import Analysis, Line
 from games.leaks import analyse, format_report
 from games.sources import Fetcher, sync_chesscom, sync_lichess
 from games.store import GameStore, StoredGame
@@ -220,3 +221,51 @@ def test_unlisted_reply_that_transposes_is_not_a_gap() -> None:
     assert report.gaps == {}
     [leak] = report.ranked_leaks()
     assert (leak.expected_san, dict(leak.played)) == ("g6", {"e5": 1})
+
+
+class ScriptEngine:
+    """Scripted best line per position (by moves from the start); 0.00 elsewhere."""
+
+    def __init__(self, script: dict[str, tuple[str, int]]) -> None:
+        self.script = {}
+        for moves, (san, cp) in script.items():
+            b = chess.Board()
+            for m in moves.split():
+                b.push_san(m)
+            self.script[b.epd()] = (b.parse_san(san).uci() if san else None, cp)
+
+    def analyse(self, board: chess.Board, depth: int = 14, multipv: int = 1) -> Analysis:
+        uci, cp = self.script.get(board.epd(), (None, 0))
+        uci = uci or next(iter(board.legal_moves)).uci()
+        return Analysis(epd=board.epd(), depth=depth, engine="s", lines=[Line(pv=[uci], cp=cp)])
+
+
+def test_off_book_mistakes_are_found_and_drilled(tmp_path: Path) -> None:
+    engine = ScriptEngine(
+        {
+            "e4 d6 Bc4": ("Nf6", 0),  # played Nf6: fine
+            "e4 d6 Bc4 Nf6 Nc3": ("e6", -20),
+            "e4 d6 Bc4 Nf6 Nc3 Qd7": ("", 150),  # White is +1.50 after Qd7
+        }
+    )
+    games = [
+        game("1. e4 d6 2. Bc4 Nf6 3. Nc3 Qd7", "m1"),
+        game("1. e4 d6 2. Bc4 Nf6 3. Nc3 Qd7", "m2"),
+    ]
+    report = analyse(pirc(), games, engine)
+    [mp] = report.ranked_misplays()
+    assert (mp.best_san, mp.count, mp.worst_loss_cp, dict(mp.played)) == ("e6", 2, 130, {"Qd7": 2})
+    assert "you played Qd7 x2, engine prefers e6" in format_report(report)
+    # Without an engine nothing is checked.
+    assert analyse(pirc(), games).misplays == {}
+
+    drill = DrillStore(tmp_path / "drill.sqlite", fsrs.Scheduler(enable_fuzzing=False))
+    drill.sync(pirc())
+    items = [(m.key, m.fen, m.best_uci, m.best_san, list(m.line), m.count) for m in [mp]]
+    assert drill.add_games_cards("pirc", items) == 1
+    q = drill.queue("pirc", now=T0, new_per_day=0, day_start=DAY0)
+    assert [(c.san, c.source, c.leak_wrong) for c in q] == [("e6", "games", 2)]
+    # A repertoire sync keeps the games card.
+    assert drill.sync(pirc()) == (0, 0, 0)
+    assert drill.get("pirc", mp.key) is not None
+    drill.close()
