@@ -8,7 +8,6 @@ past 2**53.
 from __future__ import annotations
 
 import threading
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,10 +17,13 @@ from coach.store import NoteStore
 from drill import DrillCard, DrillStore
 from drill.models import ModelStore, find_model_games, guess_steps, score_guess
 from ingest.db import position_key
-from repertoire import Builder, Repertoire, RepNode, Settings, count, load, save
+from repertoire import Repertoire, RepNode, Settings, count, load
 from repertoire.build import Analyzer
 from repertoire.gaps import GAP_MIN_GAMES, find_gaps, format_line
+from sessions import openings
+from sessions.spec import SessionSpec
 from tree import PositionDB
+from web.session_service import SessionMixin
 
 # A correct answer that took this long counts as Hard rather than Good: the
 # move is known but not yet automatic, which is what matters over the board.
@@ -128,7 +130,9 @@ class Job:
     result: dict = field(default_factory=dict)
 
 
-class Service:
+class Service(SessionMixin):
+    Job = Job
+
     def __init__(
         self,
         db_path: Path | None,
@@ -139,7 +143,16 @@ class Service:
         predictor_factory=None,
         models_path: Path | None = None,
         fetcher_factory=None,
+        sessions_path: Path | None = None,
+        games_path: Path | None = None,
+        provider_factory=None,
     ) -> None:
+        # Sessions sit next to the drill file unless told otherwise, so a test
+        # with a temporary drill file gets temporary sessions too.
+        self.sessions_path = sessions_path or drill_path.with_name("sessions.sqlite")
+        self.games_path = games_path
+        # Returns an ExplainProvider; None turns the explorer's Explain off.
+        self.provider_factory = provider_factory
         # Model games: the local index in models_path, then the Lichess
         # explorer through fetcher_factory() if given. Both optional.
         self.models_path = models_path
@@ -166,6 +179,7 @@ class Service:
         self.jobs: dict[str, Job] = {}
         self._node_cache: dict[str, tuple[tuple[Path, int], dict[int, RepNode]]] = {}
         self.sync_all()
+        self.adopt()
 
     def sync_all(self) -> None:
         """Make sure every saved repertoire has cards, e.g. one built from the CLI."""
@@ -235,51 +249,28 @@ class Service:
     # -- building --------------------------------------------------------
 
     def start_build(self, name: str, color: str, moves: list[str]) -> Job:
+        """Build an opening session named `name` from a line (the explorer's
+        older entry point). An existing session of that name is rebuilt."""
         if self.db_path is None:
             raise ValueError("no position database found in data/")
         if not name or not name.replace("-", "").replace("_", "").isalnum():
             raise ValueError("use letters, digits, - and _ for the name")
         side = chess.WHITE if color == "white" else chess.BLACK
         board_from_uci(moves)  # validate before starting a thread
-        cut = first_our_move(moves, side)
-        job = Job(id=uuid.uuid4().hex[:12], name=name)
-        self.jobs[job.id] = job
-        threading.Thread(target=self._build, args=(job, side, moves, cut), daemon=True).start()
-        return job
-
-    def _build(self, job: Job, side: chess.Color, moves: list[str], cut: int) -> None:
-        try:
-            with self._build_lock:
-                job.message = "analysing positions"
-                if self._engine is None:
-                    self._engine = self._engine_factory()
-                if self._predictor_factory is not None:
-                    self._predictor = self._predictor_factory(self.db_path)
-                    self._predictor_factory = None
-                board = chess.Board()
-                sans = []
-                for uci in moves:
-                    move = board.parse_uci(uci)
-                    sans.append(board.san(move))
-                    board.push(move)
-                # The opening starts at our first move; every move played
-                # after it is pinned, so the line the user chose stays intact.
-                prefix = sans[: cut + 1]
-                force = [sans] if len(sans) > cut + 1 else []
-                with PositionDB(self.db_path) as db:
-                    rep = Builder(db, self._engine, Settings(), self._predictor).build(
-                        job.name, side, prefix, force
-                    )
-                save(rep, self.rep_dir)
-                with self.store() as store:
-                    added, changed, removed = store.sync(rep)
-                ours, theirs = count(rep)
-                job.result = {"moves": ours, "replies": theirs, "cards_added": added}
-                job.message = f"{ours} of your moves, {theirs} opponent replies"
-                job.status = "done"
-        except Exception as e:  # surfaced to the UI; the server keeps running
-            job.status = "error"
-            job.message = str(e)
+        first_our_move(moves, side)
+        spec = SessionSpec.from_dict({"kind": "opening", "color": color, "moves": moves})
+        found = openings.identify(board_from_uci(moves))
+        spec.opening = found.id if found else None
+        with self.sessions() as store:
+            existing = store.get(name) or store.by_deck(name)
+            if existing is None:
+                store.create(name, spec, id=name, deck=name)
+                sid = name
+            else:
+                spec.preferred = existing.spec.preferred
+                store.update(existing.id, spec=spec)
+                sid = existing.id
+        return self.start_session_build(sid)
 
     # -- drilling --------------------------------------------------------
 
@@ -288,9 +279,12 @@ class Service:
             queue = store.queue(rep, new_per_day=new_per_day)
             if not queue:
                 return {"done": True, "stats": store.stats(rep)}
+            payload = card_payload(queue[0], store, new_per_day)
+            if queue[0].source == "session":
+                payload["position"] = self.session_card_info(rep, queue[0].key)
             return {
                 "done": False,
-                "card": card_payload(queue[0], store, new_per_day),
+                "card": payload,
                 "remaining": len(queue),
                 "stats": store.stats(rep),
             }
@@ -310,8 +304,13 @@ class Service:
                     "dest": chess.square_name(move.to_square),
                 },
                 "due": card.due.isoformat() if card.due else None,
-                "note": self.note(card.key, card.uci),
+                "note": self._cached_explanation(card.key, "session")
+                if card.source == "session"
+                else self.note(card.key, card.uci),
                 "stats": self.move_stats(rep, card.key),
+                "accepted": [
+                    chess.Board(card.fen).san(chess.Move.from_uci(u)) for u in card.accepted
+                ],
                 "line_end": correct and self.line_ends(rep, card),
             }
 

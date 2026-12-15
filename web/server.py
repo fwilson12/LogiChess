@@ -33,6 +33,28 @@ class GuessRequest(BaseModel):
     game: str
 
 
+class SessionRequest(BaseModel):
+    title: str = ""
+    spec: dict
+    prompt: str | None = None
+
+
+class SessionPatch(BaseModel):
+    title: str | None = None
+    context: str | None = None
+    archived: bool | None = None
+
+
+class MovesRequest(BaseModel):
+    moves: list[str] = []
+    session: str | None = None
+
+
+class ParseRequest(BaseModel):
+    text: str
+    use_model: bool = True
+
+
 class AnswerRequest(BaseModel):
     key: str
     uci: str
@@ -103,6 +125,93 @@ def create_app(service: Service) -> FastAPI:
             return service.answer(rep, req.key, req.uci, req.ms)
         except KeyError as e:
             raise HTTPException(404, "no such card") from e
+
+    # -- sessions --------------------------------------------------------
+
+    def moves_of(text: str) -> list[str]:
+        return [m for m in text.split(",") if m]
+
+    @app.get("/api/vocab")
+    def vocab() -> dict:
+        return service.vocabulary()
+
+    @app.get("/api/sessions")
+    def sessions(archived: bool = False) -> dict:
+        return service.list_sessions(archived)
+
+    @app.post("/api/sessions")
+    def create_session(req: SessionRequest) -> dict:
+        try:
+            return service.create_session(req.title, req.spec, req.prompt)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/sessions/{sid}")
+    def get_session(sid: str) -> dict:
+        try:
+            return service.get_session(sid)
+        except KeyError as e:
+            raise HTTPException(404, "no such session") from e
+
+    @app.patch("/api/sessions/{sid}")
+    def patch_session(sid: str, req: SessionPatch) -> dict:
+        try:
+            return service.update_session(sid, req.model_dump(exclude_none=True))
+        except KeyError as e:
+            raise HTTPException(404, "no such session") from e
+
+    @app.post("/api/sessions/{sid}/preferred")
+    def add_preferred(sid: str, req: MovesRequest) -> dict:
+        try:
+            return service.add_preferred(sid, req.moves)
+        except KeyError as e:
+            raise HTTPException(404, "no such session") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.delete("/api/sessions/{sid}/preferred/{index}")
+    def remove_preferred(sid: str, index: int) -> dict:
+        try:
+            return service.remove_preferred(sid, index)
+        except KeyError as e:
+            raise HTTPException(404, "no such session") from e
+
+    @app.post("/api/sessions/{sid}/rebuild")
+    def rebuild(sid: str) -> dict:
+        try:
+            service.get_session(sid)
+        except KeyError as e:
+            raise HTTPException(404, "no such session") from e
+        return {"job": service.start_session_build(sid).id}
+
+    @app.post("/api/parse")
+    def parse(req: ParseRequest) -> dict:
+        return service.parse_request(req.text, req.use_model)
+
+    # -- explorer --------------------------------------------------------
+
+    @app.get("/api/explore")
+    def explore(moves: str = "", session: str | None = None) -> dict:
+        try:
+            return service.explore(moves_of(moves), session)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/engine")
+    def engine(moves: str = "") -> dict:
+        try:
+            return service.engine_lines(moves_of(moves))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except Exception as e:  # no Stockfish installed, for example
+            raise HTTPException(503, f"engine unavailable: {e}") from e
+
+    @app.post("/api/explain")
+    def explain(req: MovesRequest) -> dict:
+        try:
+            return service.explain_position(req.moves, req.session)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     if CHESSGROUND.exists():

@@ -92,7 +92,7 @@ class SessionSpec:
             detail.append(" ".join(self.start_sans()))
         detail.append(f"as {self.color.capitalize()}")
         detail += [BY_ID[t].label.lower() for t in self.themes]
-        if self.kind == "theme":
+        if self.kind == "theme" and self.phase not in " ".join(detail):
             detail.append(self.phase)
         if self.time_classes:
             detail.append("/".join(self.time_classes) + " games")
