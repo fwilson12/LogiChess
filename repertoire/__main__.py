@@ -24,6 +24,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--max-moves", type=int, default=d.max_our_moves, help="our moves deep")
     p.add_argument("--margin", type=int, default=d.margin_cp, help="centipawns from best")
     p.add_argument("--min-freq", type=float, default=d.min_reply_freq)
+    p.add_argument("--min-reply-games", type=int, default=d.min_reply_games)
     p.add_argument("--depth", type=int, default=d.depth, help="engine depth")
     args = p.parse_args(argv)
 
@@ -31,6 +32,7 @@ def main(argv: list[str] | None = None) -> None:
         max_our_moves=args.max_moves,
         margin_cp=args.margin,
         min_reply_freq=args.min_freq,
+        min_reply_games=args.min_reply_games,
         depth=args.depth,
     )
     color = chess.WHITE if args.color == "white" else chess.BLACK

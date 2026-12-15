@@ -92,7 +92,7 @@ def test_practical_choice_within_margin(db: PositionDB) -> None:
 
 
 def test_opponent_pruning(db: PositionDB) -> None:
-    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=1)).build(
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=1, min_reply_games=1)).build(
         "pirc", chess.BLACK, ["e4"]
     )
     replies = rep.children[0].children
@@ -154,3 +154,11 @@ def test_export_roundtrip(tmp_path: Path, db: PositionDB) -> None:
     loaded = load(json_path)
     assert loaded == rep
     assert count(loaded) == count(rep)
+
+
+def test_min_reply_games(db: PositionDB) -> None:
+    # Nf3 is 16% of replies but only 4 games: dropped at min_reply_games=5.
+    rep = Builder(db, FakeEngine(AFTER_E4), Settings(max_our_moves=1, min_reply_games=5)).build(
+        "pirc", chess.BLACK, ["e4"]
+    )
+    assert [r.san for r in rep.children[0].children] == ["d4"]

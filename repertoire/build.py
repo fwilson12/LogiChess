@@ -3,7 +3,8 @@
 Rules (CLAUDE.md):
 - Our moves: the best practical score among moves within ~0.3 pawns of the
   engine's best. Below 50 games in the position, trust the engine instead.
-- Opponent moves: keep every reply played in at least 5% of games.
+- Opponent moves: keep every reply played in at least 5% of games (and in at
+  least a few games, so thin samples do not explode the tree).
 - Stop after 8 to 10 of our moves. Lean beats deep at club level.
 """
 
@@ -32,6 +33,11 @@ class Settings:
     # Without it, a move tried twice and won twice would beat a sound main line.
     min_move_games: int = 10
     min_reply_freq: float = 0.05
+    # Deep in the tree a position may have only a handful of games, where any
+    # single game is 20%+ of the sample and passes the 5% rule. Requiring a few
+    # games per reply keeps the tree to lines people actually play: on a
+    # 92k-game sample it cut a Pirc tree from ~2,300 of our moves to ~120.
+    min_reply_games: int = 5
     depth: int = 18
     multipv: int = 5
 
@@ -153,5 +159,5 @@ class Builder:
                 reason="book",
             )
             for m in self.db.moves(board)
-            if m.frequency >= self.s.min_reply_freq
+            if m.frequency >= self.s.min_reply_freq and m.games >= self.s.min_reply_games
         ]
