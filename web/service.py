@@ -16,6 +16,7 @@ import chess
 
 from coach.store import NoteStore
 from drill import DrillCard, DrillStore
+from drill.models import ModelStore, find_model_games, guess_steps, score_guess
 from ingest.db import position_key
 from repertoire import Builder, Repertoire, RepNode, Settings, count, load, save
 from repertoire.build import Analyzer
@@ -136,7 +137,18 @@ class Service:
         engine_factory,
         notes_path: Path | None = None,
         predictor_factory=None,
+        models_path: Path | None = None,
+        fetcher_factory=None,
     ) -> None:
+        # Model games: the local index in models_path, then the Lichess
+        # explorer through fetcher_factory() if given. Both optional.
+        self.models_path = models_path
+        self._fetcher_factory = fetcher_factory
+        self._fetcher = None
+        # Guesses get their own engine process: a build can hold the other
+        # one for minutes, and one process cannot search two positions at once.
+        self._guess_engine: Analyzer | None = None
+        self._guess_lock = threading.Lock()
         # Called once, lazily, with the position DB path; returns a Maia
         # predictor or None. Optional, like the engine: browsing needs neither.
         self._predictor_factory = predictor_factory
@@ -300,7 +312,93 @@ class Service:
                 "due": card.due.isoformat() if card.due else None,
                 "note": self.note(card.key, card.uci),
                 "stats": self.move_stats(rep, card.key),
+                "line_end": correct and self.line_ends(rep, card),
             }
+
+    def line_ends(self, rep: str, card: DrillCard) -> bool:
+        """True when the repertoire has no more moves of ours after this one
+        (the opponent's replies may still be listed): the moment to offer a
+        model game. A transposition continues elsewhere, so it is no end."""
+        node = self.our_nodes(rep).get(card.key)
+        if node is None or node.transposition:
+            return False
+
+        def continues(n: RepNode) -> bool:
+            return any(c.ours or c.transposition or continues(c) for c in n.children)
+
+        return not continues(node)
+
+    # -- model games -----------------------------------------------------
+
+    def model_start(self, rep: str, key: str, skip: int = 0) -> dict:
+        if self.models_path is None:
+            return {"found": False}
+        with self.store() as store:
+            card = store.get(rep, int(key))
+        if card is None:
+            raise KeyError(key)
+        board = chess.Board(card.fen)
+        color = board.turn
+        board.push_uci(card.uci)
+        if self._fetcher is None and self._fetcher_factory is not None:
+            self._fetcher = self._fetcher_factory()
+        with ModelStore(self.models_path) as models:
+            games = find_model_games(models, board, self._fetcher)
+        if not games:
+            return {"found": False}
+        game, ply = games[skip % len(games)]
+        steps = []
+        for st in guess_steps(game, ply, color):
+            move = chess.Move.from_uci(st.uci)
+            after = chess.Board(st.fen)
+            after.push(move)
+            steps.append(
+                {
+                    "fen": st.fen,
+                    "after": after.fen(),
+                    "check": after.is_check(),
+                    "capture": chess.Board(st.fen).is_capture(move),
+                    "uci": st.uci,
+                    "san": st.san,
+                    "ours": st.ours,
+                    "orig": chess.square_name(move.from_square),
+                    "dest": chess.square_name(move.to_square),
+                    "dests": dests(chess.Board(st.fen)) if st.ours else None,
+                }
+            )
+        sans = []
+        replay = chess.Board()
+        for uci in game.moves[:ply]:
+            move = chess.Move.from_uci(uci)
+            sans.append(replay.san(move))
+            replay.push(move)
+        return {
+            "found": True,
+            "count": len(games),
+            "index": skip % len(games),
+            "game": {
+                "white": game.white,
+                "black": game.black,
+                "white_elo": game.white_elo,
+                "black_elo": game.black_elo,
+                "result": game.result,
+                "url": game.url,
+                "source": game.source,
+            },
+            "line": sans,
+            "start_fen": replay.fen(),
+            "orientation": "white" if color == chess.WHITE else "black",
+            "steps": steps,
+        }
+
+    def model_guess(self, fen: str, guess: str, game_move: str) -> dict:
+        with self._guess_lock:
+            if self._guess_engine is None:
+                self._guess_engine = self._engine_factory()
+            verdict, loss = score_guess(
+                self._guess_engine, fen, guess, game_move, Settings().margin_cp
+            )
+        return {"verdict": verdict, "loss_cp": loss}
 
     def our_nodes(self, rep: str) -> dict[int, RepNode]:
         """Our repertoire moves by the key of the position they are played

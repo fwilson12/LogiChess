@@ -139,6 +139,8 @@ function showView(view) {
   document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   $("#drill-panel").classList.toggle("hidden", view !== "drill");
   $("#build-panel").classList.toggle("hidden", view !== "build");
+  $("#model-panel").classList.add("hidden");
+  state.model = null;
   cg.setAutoShapes([]);
   if (view === "drill") loadCard();
   else loadPosition();
@@ -208,6 +210,7 @@ function setStatus(text, cls = "") {
 async function loadCard() {
   $("#continue").classList.add("hidden");
   $("#note").classList.add("hidden");
+  $("#model-go").classList.add("hidden");
   cg.setAutoShapes([]);
   if (!state.rep) {
     $("#drill-empty").textContent = "No repertoires yet. Build one under New opening.";
@@ -272,7 +275,14 @@ async function onDrillMove(orig, dest, meta) {
     ms,
   });
   showStats(res.stats, res.expected.san);
-  if (res.correct) {
+  if (res.correct && res.line_end) {
+    // End of the line: let the user follow it into a real game, or move on.
+    setStatus(`Correct: ${res.expected.san}. That is the end of this line.`, "good");
+    state.lastKey = card.key;
+    $("#model-go").classList.remove("hidden");
+    $("#continue").classList.remove("hidden");
+    $("#model-go").focus();
+  } else if (res.correct) {
     setStatus(`Correct: ${res.expected.san}`, "good");
     setTimeout(loadCard, 700);
   } else {
@@ -286,6 +296,119 @@ async function onDrillMove(orig, dest, meta) {
 }
 
 $("#continue").addEventListener("click", loadCard);
+
+// ---------------------------------------------------------------- model game
+
+function showModelPanel(on) {
+  $("#drill-panel").classList.toggle("hidden", on);
+  $("#model-panel").classList.toggle("hidden", !on);
+}
+
+function setModelStatus(text, cls = "") {
+  $("#model-status").textContent = text;
+  $("#model-status").className = `status ${cls}`;
+}
+
+async function startModel(skip = 0) {
+  $("#model-go").disabled = true;
+  let res;
+  try {
+    res = await api(`/api/model/${encodeURIComponent(state.rep)}/start`, { key: state.lastKey, skip });
+  } finally {
+    $("#model-go").disabled = false;
+  }
+  if (!res.found) {
+    setStatus("No model game found for this position yet.", "");
+    $("#model-go").classList.add("hidden");
+    return;
+  }
+  const g = res.game;
+  const elo = (e) => (e ? ` (${e})` : "");
+  $("#model-players").textContent = `${g.white}${elo(g.white_elo)} vs ${g.black}${elo(g.black_elo)} · ${g.result}`;
+  $("#model-link").textContent = g.url ? "view game" : g.source;
+  if (g.url) $("#model-link").href = g.url;
+  else $("#model-link").removeAttribute("href");
+  $("#model-next").classList.add("hidden");
+  state.model = { res, skip, i: 0, right: 0, asked: 0, sans: [...res.line] };
+  renderLine($("#model-line"), state.model.sans);
+  $("#model-score").textContent = "";
+  showModelPanel(true);
+  cg.setAutoShapes([]);
+  cg.set({ fen: res.start_fen, orientation: res.orientation, lastMove: undefined, movable: { color: undefined } });
+  setModelStatus("The game continues...");
+  setTimeout(modelAdvance, 500);
+}
+
+function playStep(step) {
+  cg.set({ fen: step.after, lastMove: [step.orig, step.dest], movable: { color: undefined } });
+  sound(step.check ? "check" : step.capture ? "capture" : "move");
+  state.model.sans.push(step.san);
+  renderLine($("#model-line"), state.model.sans);
+  state.model.i += 1;
+}
+
+function modelAdvance() {
+  const m = state.model;
+  if (!m) return;
+  const step = m.res.steps[m.i];
+  if (!step) return modelFinish();
+  if (!step.ours) {
+    playStep(step);
+    setTimeout(modelAdvance, 500);
+    return;
+  }
+  cg.set({
+    fen: step.fen,
+    turnColor: m.res.orientation,
+    movable: { color: m.res.orientation, dests: toDests(step.dests), events: { after: onGuess } },
+  });
+  setModelStatus("Your guess: what was played here?");
+}
+
+async function onGuess(orig, dest, meta) {
+  const m = state.model;
+  const step = m.res.steps[m.i];
+  sound(meta.captured ? "capture" : "move");
+  cg.set({ movable: { color: undefined } });
+  setModelStatus("Checking...");
+  const res = await api("/api/model/guess", { fen: step.fen, guess: withPromotion(null, orig, dest), game: step.uci });
+  m.asked += 1;
+  let wait = 700;
+  if (res.verdict === "game") {
+    m.right += 1;
+    setModelStatus(`Yes: ${step.san} was played.`, "good");
+  } else if (res.verdict === "engine") {
+    m.right += 1;
+    setModelStatus(`Good too. The game went ${step.san}.`, "good");
+    wait = 1400;
+  } else {
+    sound("error");
+    setModelStatus(`The game went ${step.san}.`, "bad");
+    cg.setAutoShapes([{ orig: step.orig, dest: step.dest, brush: "green" }]);
+    wait = 1600;
+  }
+  $("#model-score").textContent = `${m.right} of ${m.asked} found`;
+  setTimeout(() => {
+    cg.setAutoShapes([]);
+    playStep(step);
+    setTimeout(modelAdvance, 400);
+  }, wait);
+}
+
+function modelFinish() {
+  const m = state.model;
+  sound("done");
+  setModelStatus(`Done: ${m.right} of ${m.asked} moves found.`, m.right * 2 >= m.asked ? "good" : "");
+  $("#model-next").classList.toggle("hidden", m.res.count < 2);
+}
+
+$("#model-go").addEventListener("click", () => startModel(0));
+$("#model-next").addEventListener("click", () => startModel(state.model.skip + 1));
+$("#model-back").addEventListener("click", () => {
+  state.model = null;
+  showModelPanel(false);
+  loadCard();
+});
 
 // Why the repertoire plays this move, in the explorer's terms.
 // Left up while the next card loads, labelled with the move it is about.

@@ -22,6 +22,17 @@ class BuildRequest(BaseModel):
     moves: list[str]
 
 
+class ModelStartRequest(BaseModel):
+    key: str
+    skip: int = 0
+
+
+class GuessRequest(BaseModel):
+    fen: str
+    guess: str
+    game: str
+
+
 class AnswerRequest(BaseModel):
     key: str
     uci: str
@@ -67,6 +78,20 @@ def create_app(service: Service) -> FastAPI:
             return service.gaps(rep, limit)
         except KeyError as e:
             raise HTTPException(404, "no such repertoire") from e
+
+    @app.post("/api/model/{rep}/start")
+    def model_start(rep: str, req: ModelStartRequest) -> dict:
+        try:
+            return service.model_start(rep, req.key, req.skip)
+        except KeyError as e:
+            raise HTTPException(404, "no such card") from e
+
+    @app.post("/api/model/guess")
+    def model_guess(req: GuessRequest) -> dict:
+        try:
+            return service.model_guess(req.fen, req.guess, req.game)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.get("/api/drill/{rep}/next")
     def next_card(rep: str, new_per_day: int = 12) -> dict:

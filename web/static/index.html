@@ -35,6 +35,7 @@
       <p id="note" class="note hidden"></p>
       <div class="actions">
         <button id="continue" class="hidden">Continue</button>
+        <button id="model-go" class="hidden">Model game</button>
       </div>
       <p id="drill-empty" class="muted hidden"></p>
       <details id="gaps">
@@ -45,6 +46,22 @@
           <tbody></tbody>
         </table>
       </details>
+    </aside>
+
+    <aside id="model-panel" class="panel hidden">
+      <div class="row">
+        <span id="model-players"></span>
+        <a id="model-link" class="muted small" target="_blank" rel="noopener"></a>
+      </div>
+      <div id="model-line" class="moves"></div>
+      <div id="model-status" class="status"></div>
+      <div id="model-score" class="muted"></div>
+      <div class="actions">
+        <button id="model-next" class="hidden">Another game</button>
+        <button id="model-back">Back to drill</button>
+      </div>
+      <p class="muted small">Guess the moves the game continued with. A move the engine rates
+        within 0.3 pawns of its best counts too.</p>
     </aside>
 
     <aside id="build-panel" class="panel hidden">
