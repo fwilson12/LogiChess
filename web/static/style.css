@@ -1,0 +1,124 @@
+/* Dark, quiet, and flat, in the spirit of lichess: the board is the page. */
+:root {
+  --bg: #161512;
+  --panel: #262421;
+  --line: #3a3835;
+  --text: #bababa;
+  --strong: #e0e0e0;
+  --muted: #8a8784;
+  --good: #629924;
+  --bad: #cc3333;
+  --accent: #3692e7;
+  --board: min(80vh, 640px);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 "Noto Sans", "Segoe UI", system-ui, sans-serif;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand { font-size: 20px; color: var(--strong); letter-spacing: 0.02em; }
+#dbinfo { margin-left: auto; font-size: 13px; }
+
+nav button {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font: inherit;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+nav button.active { color: var(--strong); border-bottom: 2px solid var(--accent); }
+
+main {
+  display: flex;
+  gap: 24px;
+  padding: 24px;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.board-wrap { width: var(--board); height: var(--board); flex: none; }
+#board { width: 100%; height: 100%; }
+
+.panel {
+  width: 360px;
+  min-height: var(--board);
+  background: var(--panel);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.row { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.muted { color: var(--muted); }
+.hidden { display: none !important; }
+
+select, input, button {
+  font: inherit;
+  color: var(--strong);
+  background: #302e2c;
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  border-radius: 3px;
+}
+button { cursor: pointer; }
+button:hover { background: #3a3835; }
+button[type="submit"], #continue { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.moves {
+  font-size: 14px;
+  min-height: 2.4em;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+.moves .num { color: var(--muted); }
+.moves .san { color: var(--strong); }
+
+.status { min-height: 1.6em; font-size: 16px; }
+.status.good { color: var(--good); }
+.status.bad { color: var(--bad); }
+.status.leak { color: #d59020; }
+.note { margin: 10px 0 0; padding: 8px 10px; border-left: 3px solid var(--line); color: var(--text); line-height: 1.45; font-size: 14px; }
+
+.actions { display: flex; gap: 8px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-weight: normal; color: var(--muted); padding: 4px 6px; }
+td { padding: 5px 6px; border-top: 1px solid var(--line); }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: #302e2c; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.bar { width: 90px; }
+.bar span { display: block; height: 6px; background: #6b6966; }
+
+details { border-top: 1px solid var(--line); padding-top: 10px; }
+summary { cursor: pointer; color: var(--muted); }
+summary:hover { color: var(--strong); }
+details[open] summary { color: var(--strong); margin-bottom: 6px; }
+.small { font-size: 13px; margin: 4px 0 8px; }
+#gaps-table td:first-child { white-space: nowrap; color: var(--strong); }
+
+form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+form label { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+#build-name { width: 120px; }
+
+@media (max-width: 1000px) {
+  main { flex-direction: column; align-items: center; }
+  :root { --board: min(94vw, 560px); }
+  .panel { width: var(--board); min-height: 0; }
+}

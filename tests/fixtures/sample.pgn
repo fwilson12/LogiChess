@@ -1,0 +1,121 @@
+[Event "Rated Rapid game"]
+[Site "https://lichess.org/fixture01"]
+[Date "2026.11.01"]
+[White "a"]
+[Black "b"]
+[Result "1-0"]
+[WhiteElo "1600"]
+[BlackElo "1700"]
+[TimeControl "600+0"]
+[Termination "Normal"]
+
+1. e4 { [%clk 0:10:00] } 1... c6 { [%clk 0:10:00] } 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Bf5 1-0
+
+[Event "Rated Rapid game"]
+[Site "https://lichess.org/fixture02"]
+[Date "2026.11.01"]
+[White "c"]
+[Black "d"]
+[Result "0-1"]
+[WhiteElo "1650"]
+[BlackElo "1750"]
+[TimeControl "600+0"]
+[Termination "Normal"]
+
+1. d4 c6 2. e4 d5 3. e5 Bf5 0-1
+
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/fixture03"]
+[Date "2026.11.01"]
+[White "e"]
+[Black "f"]
+[Result "1-0"]
+[WhiteElo "1600"]
+[BlackElo "1600"]
+[TimeControl "180+0"]
+[Termination "Normal"]
+
+1. e4 e5 1-0
+
+[Event "Rated Rapid game"]
+[Site "https://lichess.org/fixture04"]
+[Date "2026.11.01"]
+[White "g"]
+[Black "h"]
+[Result "1/2-1/2"]
+[WhiteElo "2200"]
+[BlackElo "1800"]
+[TimeControl "600+0"]
+[Termination "Normal"]
+
+1. e4 e5 1/2-1/2
+
+[Event "Rated Rapid game"]
+[Site "https://lichess.org/fixture05"]
+[Date "2026.11.01"]
+[White "i"]
+[Black "j"]
+[Result "1-0"]
+[WhiteElo "1600"]
+[BlackElo "1600"]
+[Variant "Chess960"]
+[SetUp "1"]
+[FEN "bbqnnrkr/pppppppp/8/8/8/8/PPPPPPPP/BBQNNRKR w HFhf - 0 1"]
+
+1. Nd3 Nd6 1-0
+
+[Event "Rated Rapid tournament https://lichess.org/tournament/abc"]
+[Site "https://lichess.org/fixture06"]
+[Date "2026.11.01"]
+[White "k"]
+[Black "l"]
+[Result "1/2-1/2"]
+[WhiteElo "1550"]
+[BlackElo "1900"]
+[Variant "Standard"]
+[TimeControl "600+5"]
+[Termination "Normal"]
+
+1. e4 { [%eval 0.3] [%clk 0:10:00] } 1... d6 { [%eval 0.5] } 2. d4 Nf6 3. Nc3?! $6 g6 (3... e5 4. dxe5) 4. f4 Bg7 5. Nf3 O-O 1/2-1/2
+
+[Event "Rated Rapid game"]
+[Site "https://lichess.org/fixture07"]
+[Date "2026.11.01"]
+[White "m"]
+[Black "n"]
+[Result "*"]
+[WhiteElo "1600"]
+[BlackElo "1600"]
+[TimeControl "600+0"]
+[Termination "Unterminated"]
+
+1. e4 e5 *
+
+[Event "Rated Rapid game"]
+[Site "https://lichess.org/fixture08"]
+[Date "2026.11.02"]
+[White "o"]
+[Black "p"]
+[Result "1-0"]
+[WhiteElo "1800"]
+[BlackElo "1820"]
+[TimeControl "900+10"]
+[Termination "Normal"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O
+9. h3 Nb8 10. d4 Nbd7 11. Nbd2 Bb7 12. Bc2 Re8 13. Nf1 Bf8 14. Ng3 g6 15. a4 c5
+16. d5 c4 17. Bg5 h6 18. Be3 Nc5 1-0
+
+[Event "Rated Rapid game"]
+[Site "https://lichess.org/fixture09"]
+[Date "2026.11.02"]
+[White "q"]
+[Black "r"]
+[Result "0-1"]
+[WhiteElo "1500"]
+[BlackElo "?"]
+[TimeControl "600+0"]
+[Termination "Normal"]
+
+1. e4 e5 0-1
+

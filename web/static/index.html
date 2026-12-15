@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LogiChess</title>
+  <link rel="stylesheet" href="/vendor/chessground/assets/chessground.base.css">
+  <link rel="stylesheet" href="/vendor/chessground/assets/chessground.brown.css">
+  <link rel="stylesheet" href="/vendor/chessground/assets/chessground.cburnett.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <span class="brand">LogiChess</span>
+    <nav>
+      <button data-view="drill" class="active">Drill</button>
+      <button data-view="build">New opening</button>
+    </nav>
+    <span id="dbinfo" class="muted"></span>
+  </header>
+
+  <main>
+    <section class="board-wrap">
+      <div id="board" class="cg-wrap"></div>
+    </section>
+
+    <aside id="drill-panel" class="panel">
+      <div class="row">
+        <select id="rep-select" aria-label="Repertoire"></select>
+        <span id="counts" class="muted"></span>
+      </div>
+      <div id="line" class="moves"></div>
+      <div id="status" class="status"></div>
+      <p id="move-stats" class="muted small hidden"></p>
+      <p id="note" class="note hidden"></p>
+      <div class="actions">
+        <button id="continue" class="hidden">Continue</button>
+        <button id="model-go" class="hidden">Model game</button>
+      </div>
+      <p id="drill-empty" class="muted hidden"></p>
+      <details id="gaps">
+        <summary>Biggest gaps</summary>
+        <p class="muted small">Positions this repertoire does not cover, by how often a game gets there.
+          Click one to explore it.</p>
+        <table id="gaps-table">
+          <tbody></tbody>
+        </table>
+      </details>
+    </aside>
+
+    <aside id="model-panel" class="panel hidden">
+      <div class="row">
+        <span id="model-players"></span>
+        <a id="model-link" class="muted small" target="_blank" rel="noopener"></a>
+      </div>
+      <div id="model-line" class="moves"></div>
+      <div id="model-status" class="status"></div>
+      <div id="model-score" class="muted"></div>
+      <div class="actions">
+        <button id="model-next" class="hidden">Another game</button>
+        <button id="model-back">Back to drill</button>
+      </div>
+      <p class="muted small">Guess the moves the game continued with. A move the engine rates
+        within 0.3 pawns of its best counts too.</p>
+    </aside>
+
+    <aside id="build-panel" class="panel hidden">
+      <p class="muted">Play the opening's first moves on the board, or pick them from the list.
+        Moves after your first one are kept fixed in the repertoire.</p>
+      <div id="build-line" class="moves"></div>
+      <div class="actions">
+        <button id="undo">Back</button>
+        <button id="reset">Reset</button>
+      </div>
+      <table id="explorer">
+        <thead><tr><th>Move</th><th class="num">Games</th><th></th><th class="num">Score</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <form id="build-form">
+        <label>I play
+          <select id="build-color">
+            <option value="black">Black</option>
+            <option value="white">White</option>
+          </select>
+        </label>
+        <label>Name <input id="build-name" placeholder="pirc" required pattern="[A-Za-z0-9_\-]+"></label>
+        <button type="submit" id="build-go">Build</button>
+      </form>
+      <div id="build-status" class="status"></div>
+    </aside>
+  </main>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
